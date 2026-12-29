@@ -1,0 +1,80 @@
+name: Garage APK
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "server/**", "gradle/**", "gradlew*", "*.gradle", "gradle.properties"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: garage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Test and assemble Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GARAGE_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test, compile device tests and build APK
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebugAndroidTest assembleDebug
+      - name: Collect installable package
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Garage-debug.apk
+      - name: Build signed release when secrets are configured
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "No release key. Debug APK is ready."; exit 0; fi
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/garage.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          unset KEYSTORE_B64
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk dist/Garage-release.apk
+      - name: Check APK signatures and write hashes
+        run: |
+          cd dist
+          for apk in *.apk; do "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"; done
+          sha256sum *.apk | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Garage-Android-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: server
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s . -v
