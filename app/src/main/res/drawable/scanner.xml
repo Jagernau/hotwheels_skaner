@@ -1,5 +1,5 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="320dp" android:height="162dp" android:viewportWidth="320" android:viewportHeight="162">
+    android:width="160dp" android:height="81dp" android:viewportWidth="320" android:viewportHeight="162">
     <!-- A die-cast coupe inside the viewfinder. -->
     <path android:fillColor="#104043" android:pathData="M3,97L101,14H141L8,128ZM36,137L178,14H203L65,137ZM77,137L214,14H307L165,137Z"/>
     <path android:fillColor="#21605E" android:pathData="M0,83H93L89,86H0ZM238,50H308V52H235ZM225,64H320V65H222ZM54,121H307L283,126H36Z"/>

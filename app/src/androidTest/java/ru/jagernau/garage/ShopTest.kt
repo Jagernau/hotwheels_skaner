@@ -175,6 +175,23 @@ class ShopTest {
                 }
                 assertFalse(temporary.exists())
                 assertFalse(draft.exists())
+                // A second visit must find the existing model without allocating a new number.
+                scenario.garage { it.message = ""; it.inspect(uri) }
+                scenario.awaitIdle()
+                scenario.garage { g ->
+                    val newScan = requireNotNull(g.find).copy(make = "Ford", model = "Mustang",
+                        number = "62/250", series = "HW Demo", position = "4/10", color = "Красный")
+                    g.find = newScan
+                    val match = matchStock(newScan, g.cars)
+                    assertEquals(MatchLevel.MODEL, match.level)
+                    assertEquals(1, match.cars.single().no)
+                }
+                scenario.capture("compare.png")
+                scenario.garage { g ->
+                    g.forgetFind()
+                    assertEquals(1, g.cars.size)
+                    assertNull(g.draft)
+                }
             } finally {
                 source.delete()
                 capture.delete()

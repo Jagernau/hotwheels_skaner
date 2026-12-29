@@ -137,10 +137,17 @@ fun MainButton(label: String, modifier: Modifier = Modifier, click: () -> Unit) 
 }
 
 @Composable
-fun Photo(path: String, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) { thumbnail(path, 320) }
+internal fun rememberPhoto(path: String, edge: Int): Bitmap? {
+    var image by remember(path, edge) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path, edge) {
+        image = withContext(Dispatchers.IO) { thumbnail(path, edge) }
     }
+    return image
+}
+
+@Composable
+fun Photo(path: String, modifier: Modifier) {
+    val bitmap = rememberPhoto(path, 320)
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(Ink)) {
         val image = bitmap
         if (image == null) Image(painterResource(R.drawable.garage), null, Modifier.fillMaxSize())
@@ -305,8 +312,9 @@ private fun Preview(g: Garage, file: File) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             items(count) { index ->
-                val bitmap by produceState<Bitmap?>(null, file, index) {
-                    value = withContext(Dispatchers.IO) {
+                var bitmap by remember(file, index) { mutableStateOf<Bitmap?>(null) }
+                LaunchedEffect(file, index) {
+                    bitmap = withContext(Dispatchers.IO) {
                         runCatching {
                             renderer(file).use { pdf -> pdf.openPage(index).use { page ->
                                 Bitmap.createBitmap(1000, 1000 * page.height / page.width, Bitmap.Config.ARGB_8888)

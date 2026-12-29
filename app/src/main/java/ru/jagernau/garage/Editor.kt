@@ -1,6 +1,5 @@
 package ru.jagernau.garage
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -22,8 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun Field(title: String, text: String, modifier: Modifier = Modifier,
@@ -300,7 +297,7 @@ private fun Photos(g: Garage, car: Car) {
         var zoom by remember { mutableFloatStateOf(1f) }
         var x by remember { mutableFloatStateOf(.5f) }
         var y by remember { mutableFloatStateOf(.5f) }
-        val bitmap by produceState<Bitmap?>(null, car.front) { value = withContext(Dispatchers.IO) { thumbnail(car.front, 350) } }
+        val bitmap = rememberPhoto(car.front, 350)
         AlertDialog(onDismissRequest = { cropping = false }, title = { Text("Квадрат для PDF") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 bitmap?.let { Image(crop(it, zoom, x, y).asImageBitmap(), "Область фото", Modifier.fillMaxWidth().aspectRatio(1f)) }

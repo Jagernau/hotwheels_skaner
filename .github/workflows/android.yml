@@ -35,7 +35,7 @@ jobs:
           fi
       - uses: gradle/actions/setup-gradle@v5
       - name: Test, compile device tests and build APK
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebugAndroidTest assembleDebug
+        run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebugAndroidTest assembleDebug
       - name: Collect installable package
         run: |
           mkdir -p dist

@@ -1,6 +1,5 @@
 package ru.jagernau.garage
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -27,8 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private val Muted = Color(0xFFC9DAD3)
 private val Mist = Color(0xFFE6EFE5)
@@ -36,9 +33,7 @@ private val TabShape = RoundedCornerShape(14.dp)
 
 @Composable
 fun FullPhoto(path: String, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) { thumbnail(path, 980) }
-    }
+    val bitmap = rememberPhoto(path, 980)
     Box(modifier.clip(TabShape).background(Mist), contentAlignment = Alignment.Center) {
         val img = bitmap
         if (img == null) Text("Нет фото", color = Soft, fontSize = 12.sp)
@@ -121,15 +116,18 @@ fun Scanner(g: Garage) {
     if (car == null) {
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal = 22.dp, vertical = 22.dp)) {
+                Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal = 20.dp, vertical = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Flag()
                         Text("  МАША И ПАПА", color = Lime, fontWeight = FontWeight.Black,
-                            fontSize = 13.sp, letterSpacing = 1.6.sp)
+                            fontSize = 12.sp, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { guide = true }, contentPadding = PaddingValues(4.dp)) {
+                            Text("Справочник", color = Cream, fontSize = 13.sp)
+                        }
                     }
                     Text("Сканер", color = Cream, fontWeight = FontWeight.Black, fontSize = 36.sp,
-                        modifier = Modifier.padding(top = 16.dp))
-                    Text("Снимите упаковку спереди целиком.", color = Muted, modifier = Modifier.padding(top = 5.dp))
+                        modifier = Modifier.padding(top = 4.dp))
+                    Text("Снимите упаковку спереди.", color = Muted, modifier = Modifier.padding(top = 5.dp))
                     Image(painterResource(R.drawable.scanner), null,
                         Modifier.padding(vertical = 14.dp).fillMaxWidth().heightIn(max = 180.dp).aspectRatio(320f / 162))
                     Button(onClick = shoot, modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp), shape = TabShape,
@@ -330,7 +328,7 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
                     exact -> "Другая версия?"
                     car.model.isBlank() -> "Указать модель"
                     else -> "Добавить в гараж"
-                }, fontWeight = FontWeight.Bold)
+                }, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
