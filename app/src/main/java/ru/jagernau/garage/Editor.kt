@@ -128,6 +128,22 @@ fun Editor(g: Garage, car: Car) {
                                 FilterChip(car.drive == code, { put(car.copy(drive = code)) }, { Text(code) })
                             }
                         }
+                        if (car.power.isBlank()) {
+                            Field("Время на 402 м, с единицами", car.quarterMile, limit = 14) { put(car.copy(quarterMile = it)) }
+                        }
+                        if (car.acceleration.isBlank()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Field("Значение", car.metric, Modifier.weight(.42f), 12) { put(car.copy(metric = it)) }
+                                Field("Вместо разгона", car.metricLabel, Modifier.weight(.58f), 30) { put(car.copy(metricLabel = it)) }
+                            }
+                            Text("Например, 6 и «цилиндров» или 7-е и «место в гонке».", color = Soft)
+                        }
+                        if (car.team.isNotEmpty() || car.kind.contains("pack", true) || car.kind.contains("набор", true)) {
+                            Heading("Под широким фото")
+                            Field("Команда", car.team) { put(car.copy(team = it)) }
+                            Field("Поставщик мотора", car.teamMotor) { put(car.copy(teamMotor = it)) }
+                            Field("Гонка и пилот", car.race) { put(car.copy(race = it)) }
+                        }
                         Field("Пояснение к характеристикам",car.notes, limit = 160, multi = true) { put(car.copy(notes = it)) }
                         if (car.hasEvidence) {
                             Evidence(g, car)
@@ -142,7 +158,9 @@ fun Editor(g: Garage, car: Car) {
                         Heading("Оборот PDF")
                         Field("Заголовок", car.factTitle) { put(car.copy(factTitle = it)) }
                         Field("История или загадка", car.fact, limit = 300, multi = true) { put(car.copy(fact = it)) }
+                        Field("Заголовок задания", car.taskTitle) { put(car.copy(taskTitle = it)) }
                         Field("Задание для Маши", car.task, limit = 150, multi = true) { put(car.copy(task = it)) }
+                        Field("Заголовок ответа", car.answerTitle) { put(car.copy(answerTitle = it)) }
                         Field("Ответ", car.answer, limit = 220, multi = true) { put(car.copy(answer = it)) }
                         Field("Еще один факт", car.bonus, limit = 200, multi = true) { put(car.copy(bonus = it)) }
                         Heading("Наша серия")
@@ -150,6 +168,7 @@ fun Editor(g: Garage, car: Car) {
                         Field("Список моделей", car.members.joinToString("\n"), limit = 3000, multi = true) {
                             put(car.copy(members = if (it.isEmpty()) emptyList() else it.split('\n')))
                         }
+                        Field("Подпись под таблицей", car.seriesNote, limit = 160, multi = true) { put(car.copy(seriesNote = it)) }
                         Heading("Источники")
                         val handler = LocalUriHandler.current
                         car.sources.forEachIndexed { i, source ->
@@ -294,13 +313,21 @@ private fun Photos(g: Garage, car: Car) {
             }
         }, confirmButton = { TextButton(onClick = { choice = false }) { Text("Закрыть") } })
     if (cropping) {
+        var wide by remember { mutableStateOf(car.team.isNotBlank()) }
         var zoom by remember { mutableFloatStateOf(1f) }
         var x by remember { mutableFloatStateOf(.5f) }
         var y by remember { mutableFloatStateOf(.5f) }
         val bitmap = rememberPhoto(car.front, 350)
-        AlertDialog(onDismissRequest = { cropping = false }, title = { Text("Квадрат для PDF") }, text = {
+        AlertDialog(onDismissRequest = { cropping = false }, title = { Text("Фото для карточки") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                bitmap?.let { Image(crop(it, zoom, x, y).asImageBitmap(), "Область фото", Modifier.fillMaxWidth().aspectRatio(1f)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!wide, { wide = false }, { Text("Квадрат") })
+                    FilterChip(wide, { wide = true }, { Text("Широкое") })
+                }
+                bitmap?.let {
+                    Image(crop(it, zoom, x, y, wide).asImageBitmap(), "Область фото",
+                        Modifier.fillMaxWidth().aspectRatio(if (wide) WIDE_ASPECT else 1f))
+                }
                 Text("Масштаб")
                 Slider(zoom, { zoom = it }, valueRange = 1f..4f)
                 Text("По горизонтали")
@@ -308,7 +335,7 @@ private fun Photos(g: Garage, car: Car) {
                 Text("По вертикали")
                 Slider(y, { y = it })
             }
-        }, confirmButton = { Button(onClick = { cropping = false; g.cropFront(zoom,x,y) }) { Text("Обрезать") } },
+        }, confirmButton = { Button(onClick = { cropping = false; g.cropFront(zoom,x,y,wide) }) { Text("Обрезать") } },
             dismissButton = { TextButton(onClick = { cropping = false }) { Text("Отмена") } })
     }
 }

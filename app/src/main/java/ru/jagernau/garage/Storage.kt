@@ -25,6 +25,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 fun Context.transfer(name: String): File =
@@ -93,10 +94,15 @@ fun thumbnail(path: String, edge: Int): Bitmap? {
     return BitmapFactory.decodeFile(path, options)
 }
 
-fun crop(source: Bitmap, zoom: Float, x: Float, y: Float): Bitmap {
-    val size = (minOf(source.width, source.height) / zoom).roundToInt().coerceAtLeast(1)
-    return Bitmap.createBitmap(source, ((source.width - size) * x).roundToInt(),
-        ((source.height - size) * y).roundToInt(), size, size)
+internal const val WIDE_ASPECT = 404f / 167f
+
+fun crop(source: Bitmap, zoom: Float, x: Float, y: Float, wide: Boolean = false): Bitmap {
+    val ratio = if (wide) WIDE_ASPECT else 1f
+    val height = min(source.width / ratio, source.height.toFloat()) / zoom
+    val w = (height * ratio).roundToInt().coerceIn(1, source.width)
+    val h = height.roundToInt().coerceIn(1, source.height)
+    return Bitmap.createBitmap(source, ((source.width - w) * x).roundToInt(),
+        ((source.height - h) * y).roundToInt(), w, h)
 }
 
 private const val KEY = "garage-service-token"

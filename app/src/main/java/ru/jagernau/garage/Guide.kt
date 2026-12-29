@@ -23,7 +23,7 @@ private val superSlots = mapOf(
     2024 to setOf(23,32,67,82,117,132,144,145,153,169,206,211,231,239,249)
 )
 
-private fun Car.annualNumber(): Int? {
+internal fun Car.annualNumber(): Int? {
     val digits = number.replace(" ", "")
     if ('/' in digits && !digits.endsWith("/250")) return null
     return digits.substringBefore('/').toIntOrNull()?.takeIf { it in 1..250 }
@@ -43,10 +43,14 @@ internal fun huntHints(car: Car): Map<Int, String> {
 
 @Serializable
 data class Release(val year: Int, val index: Int, val title: String, val series: String,
-                   val slot: String, val versions: List<String>, val slug: String, val hunt: String) {
+                   val slot: String, val versions: List<String>, val slug: String, val hunt: String,
+                   val poster: Boolean = false, val printed: String = "",
+                   val newModel: Boolean = false, val posterTH: Boolean = false,
+                   val superListed: Boolean = false) {
+    val label get() = printed.ifBlank { title }
     val source get() = Source("HotPeg $year", "https://hotpeg.com/model/$slug")
-    val car get() = Scan.catalogName(title).copy(release = year.toString(), number = "$index/250",
-        position = slot, series = series, kind = "Mainline", sources = listOf(source))
+    val car get() = Scan.catalogName(label).copy(release = year.toString(), number = "$index/250",
+        position = slot, series = series, kind = "Mainline", sources = references())
 }
 
 private val slotPattern = Regex("""^(.{1,62}) (\d{1,2})/(\d{1,2})$""")
@@ -68,7 +72,7 @@ internal fun parseReleases(year: Int, html: String): List<Release> {
         if (slot[2].toInt() !in 1..slot[3].toInt()) return@mapNotNull null
         val variants = (listOf(bits.drop(1).joinToString(" ")) +
             lines.drop(1).flatMap { it.removePrefix("Also ").split(", ") })
-            .map { it.replace("(store exclusive)", "(эксклюзив сети)") }
+            .map { it.replace(Regex("""\b([A-Z]{3}\d{2}) \1\b"""), "$1").replace("(store exclusive)", "(эксклюзив сети)") }
             .filter { it.length in 3..100 }.take(12)
         val hunt = when {
             row.select("i").any { it.text() == "TH" } -> "Treasure Hunt"
@@ -94,20 +98,22 @@ internal fun downloadReleases(year: Int): List<Release> {
     } finally { conn.disconnect() }
 }
 
-private fun String.key() = lowercase().filter(Char::isLetterOrDigit)
+internal fun String.guideKey() = java.text.Normalizer.normalize(lowercase(), java.text.Normalizer.Form.NFD)
+    .filter(Char::isLetterOrDigit)
+internal fun String.seriesKey() = guideKey().removePrefix("hw")
 private val modelYear = Regex("""^(?:['’]\d{2}|(?:19|20)\d\d)\s+""")
 
 /** Candidates only. A number is reused across years and even within one year. */
 internal fun findReleases(car: Car, data: List<Release>): List<Release> {
-    if (car.kind.contains("pack", true)) return emptyList()
-    val name = car.name.replace(modelYear, "").key()
+    if (car.kind.isNotBlank() && !car.kind.equals("Mainline", true)) return emptyList()
+    val name = car.name.replace(modelYear, "").guideKey()
     val number = car.annualNumber()
-    val series = car.series.key()
+    val series = car.series.seriesKey()
     val sku = car.sku.trim()
     return data.asSequence().filter { car.release.isBlank() || it.year.toString() == car.release }.mapNotNull { row ->
-        val sameName = name.length >= 3 && row.title.replace(modelYear, "").key() == name
+        val sameName = name.length >= 3 && row.matchesName(name)
         val sameNumber = row.index == number
-        val sameSeries = series.isNotEmpty() && row.series.key() == series
+        val sameSeries = series.isNotEmpty() && row.series.seriesKey() == series
         val sameSlot = car.position == row.slot
         val sameSku = sku.isNotEmpty() && row.versions.any { v ->
             variantCode.findAll(v).any { it.value.equals(sku, true) }
@@ -120,9 +126,9 @@ internal fun findReleases(car: Car, data: List<Release>): List<Release> {
 }
 
 internal fun Release.selectFor(scan: Car, data: List<Release>): Car {
-    val members = data.filter { it.year == year && it.series == series }
-        .sortedBy { it.slot.substringBefore('/').toIntOrNull() }.map { it.title }.distinct()
-    // The user explicitly chose the printed identity. Never infer the toy's colour or SKU.
+    val members = data.filter { it.year == year && it.series == series && (!poster || it.poster) }
+        .sortedBy { it.slot.substringBefore('/').toIntOrNull() }.map { it.label }.distinct()
+    // Identifying a release does not identify a paint variant.
     return car.copy(front = scan.front, sku = scan.sku, color = scan.color, members = members)
 }
 

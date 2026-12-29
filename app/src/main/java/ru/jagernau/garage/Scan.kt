@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.google.mlkit.vision.common.InputImage
@@ -11,10 +12,12 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.PDFTextStripperByArea
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -26,7 +29,7 @@ import java.util.UUID
 
 /** Read local pictures only. Results are suggestions for the edit form, never a saved card. */
 object Scan {
-    suspend fun photos(context: Context, front: String): Car = withContext(Dispatchers.IO) {
+    suspend fun photos(context: Context, front: String, data: List<Release> = emptyList()): Car = withContext(Dispatchers.IO) {
         require(front.isNotBlank()) { "Снимите упаковку спереди или выберите фото." }
         val file = File(front).canonicalFile
         require(file.parentFile == context.filesDir.canonicalFile || file.parentFile == context.cacheDir.canonicalFile) {
@@ -45,13 +48,17 @@ object Scan {
                         box.width() >= bitmap.width * .15f && box.width() > box.height()
                 }
             }
-            val initial = parse(face.text, bottom = bottom)
+            val labels = data.asSequence().filter { it.poster }.map { it.series.guideKey() }.toSet()
+            val names = data.asSequence().filter { it.poster }.flatMap { sequenceOf(it.label, it.title) }
+                .map { it.guideKey() }.filter { it.length >= 4 && it !in labels }.toSet()
+            val initial = parse(face.text, bottom = bottom, seriesKeys = labels, nameKeys = names)
             if (initial.series.isNotBlank()) return@withContext initial
             // Use the rotated readings only for the vertical series label and its fraction.
             for (angle in listOf(90, 270)) {
-                val side = parse(read(angle).text)
+                val side = parse(read(angle).text, seriesKeys = labels, nameKeys = names)
                 if (side.series.isNotBlank()) {
-                    return@withContext parse(face.text + "\n" + side.series + " " + side.position, bottom = bottom)
+                    return@withContext parse(face.text + "\n" + side.series + " " + side.position,
+                        bottom = bottom, seriesKeys = labels, nameKeys = names)
                 }
             }
             initial
@@ -127,7 +134,7 @@ object Scan {
     )
     private val castingLine = Regex("""[\p{L}\d’'&+.\-() ]{4,44}""")
     private val ageMark = Regex("""(?:^|\s)\d{1,2}\s*\+(?=\s|$)""")
-    private val compactYear = Regex("""^[’‘'`´]\s*(\d{2})\s*(?=[a-zA-Z])""")
+    private val compactYear = Regex("""^[’‘'`´]\s*(\d{2})(?![sS]\b)\s*(?=[a-zA-Z])""")
     private val mercedes = Regex("""(?i)\bMERCEDES (AMG|BENZ)\b""")
 
     private fun normalizeFront(line: String): String {
@@ -146,7 +153,8 @@ object Scan {
         !seriesName.matches(label) && !releaseYear.matches(label) && !codeRow.matches(label) &&
         !label.startsWith("HW ", true) && frontMakes.none { it.equals(label, true) }
 
-    internal fun parse(front: String, back: String = "", bottom: List<String> = emptyList()): Car {
+    internal fun parse(front: String, back: String = "", bottom: List<String> = emptyList(),
+                       seriesKeys: Set<String> = emptySet(), nameKeys: Set<String> = emptySet()): Car {
         val face = cleanLines(front).map(::normalizeFront).filter { it.isNotBlank() }
         val lines = face + cleanLines(back)
         val ratios = lines.flatMap { line -> ratio.findAll(line).map {
@@ -159,9 +167,15 @@ object Scan {
             .singleOrNull()?.let { (i, n) -> "$i/$n" }.orEmpty()
         fun strip(line: String) = line.replace(ratio, "").trim(' ', '-', '•')
         val labels = lines.map(::strip)
-        fun seriesLabel(label: String) = seriesName.matches(label) && splitTitle(label, frontMakes) == null
-        val series = labels.filter { it.length in 3..48 && seriesLabel(it) && !releaseYear.matches(it) }
-            .distinctBy { it.uppercase() }.singleOrNull().orEmpty()
+        fun seriesLabel(label: String): Boolean {
+            val key = label.guideKey()
+            if (key in nameKeys && key !in seriesKeys) return false
+            return (seriesName.matches(label) || (key in seriesKeys && !label.equals("Mattel", true) &&
+                frontMakes.none { it.equals(label, true) })) && splitTitle(label, frontMakes) == null
+        }
+        val seriesLabels = labels.filter { it.length in 3..48 && seriesLabel(it) && !releaseYear.matches(it) }
+            .distinctBy { it.seriesKey() }
+        val series = seriesLabels.singleOrNull().orEmpty()
         val titles = face.map(::strip)
         val candidates = titles.mapIndexedNotNull { i, title ->
             val label = explicitName.matchEntire(title)?.groupValues?.get(1)
@@ -170,15 +184,22 @@ object Scan {
             when {
                 label != null -> catalogName(label)
                 seriesLabel(title) -> null
-                title.uppercase().replace('’', '\'') in castings -> Car(model = title)
                 frontMakes.any { it.equals(bare, true) } && plausibleCasting(next) &&
                     splitTitle(next, frontMakes) == null -> splitTitle("$title $next", frontMakes)
+                title.guideKey() in nameKeys && !codeRow.matches(title) &&
+                    (fraction(true).isNotBlank() || frontMakes.none { it.equals(bare, true) }) -> catalogName(title)
+                title.uppercase().replace('’', '\'') in castings -> Car(model = title)
                 nonTitle.containsMatchIn(title) && !title.endsWith(" SERIES", true) -> null
                 else -> splitTitle(title, frontMakes)
             }
         }.distinctBy { it.name.uppercase() to it.year }
         val pack = lines.mapNotNull { packName.find(it)?.groupValues?.get(1) }.distinct().singleOrNull()
-        val kind = pack?.let { "$it-Pack" } ?: if (lines.any { it.equals("Mainline", true) }) "Mainline" else ""
+        val kind = when {
+            pack != null -> "$pack-Pack"
+            lines.any { it.equals("Premium", true) || it.equals("Hot Wheels Premium", true) } -> "Premium"
+            lines.any { it.equals("Mainline", true) } -> "Mainline"
+            else -> ""
+        }
         if (candidates.size > 1) return Car(kind = kind)
         val hasLabel = series.isNotEmpty() || fraction(true).isNotEmpty() ||
             titles.any { it.replace(" ", "").equals("HOTWHEELS", true) }
@@ -197,14 +218,37 @@ object Scan {
             if (previous != null && frontMakes.any { it.equals(previous, true) }) null
             else codeRow.matchEntire(label)?.groupValues?.get(1)?.uppercase()
         }.distinct()
-        val release = (lines + face.zipWithNext { a, b -> "$a $b" }).mapNotNull {
+        val releaseYears = (lines + face.zipWithNext { a, b -> "$a $b" }).mapNotNull {
             releaseYear.matchEntire(it)?.groupValues?.get(1)
-        }.distinct().singleOrNull()
+        }.distinct()
+        // Multiple packages or contradictory readings must not leave a plausible partial key.
+        if (seriesLabels.size > 1 || codes.size > 1 || releaseYears.size > 1 ||
+            ratios.count { it.second >= 100 } > 1 || ratios.count { it.second < 100 } > 1)
+            return model.copy(kind = kind)
         return model.copy(
-            release = release.orEmpty(), number = fraction(true), series = series,
+            release = releaseYears.singleOrNull().orEmpty(), number = fraction(true), series = series,
             position = fraction(false), sku = codes.singleOrNull().orEmpty(),
             kind = kind
         )
+    }
+
+    private val seriesRow = Regex("""^[✓□]\s*(.+?) (\d{1,3}/\d{1,3}) (\d{1,3}/\d{1,3})$""")
+    private val raceRow = Regex("""^[✓□]\s*([А-Яа-яЁё -]+) ([A-Za-z].+?) ([\d,.]+ км/ч)$""")
+    private val colourColumn = Regex(""" [а-яё-]+$""")
+
+    private fun legacyMember(line: String, car: Car, pack: Boolean): MemberDetail? {
+        if (line.length !in 3..200) return null
+        if (pack) {
+            val (driver, model, speed) = raceRow.matchEntire(line)?.destructured ?: return null
+            val name = model.replace(Regex("^Red Bull RB"), "Red Bull Racing RB")
+                .replace(Regex("^Mercedes W"), "Mercedes-AMG W")
+            return MemberDetail(name, driver = driver, speed = speed)
+        }
+        val (label, number, position) = seriesRow.matchEntire(line)?.destructured ?: return null
+        // Some series include a short Russian paint colour between the casting and its numbers.
+        val colour = colourColumn.find(label)?.value.orEmpty()
+        val name = if (number == car.number && position == car.position) car.name else label.removeSuffix(colour)
+        return MemberDetail(name, number = number, position = position, color = colour.trim())
     }
 
     /** Parse text in PDF content order. These older cards have a separate year badge at right. */
@@ -218,11 +262,11 @@ object Scan {
         val title = lines.subList(1, hw).joinToString(" ")
         val year = Regex(""" (?:18|19|20)\d{2}$""").find(title)?.value.orEmpty()
         val name = title.removeSuffix(year)
-        val base = splitTitle(name) ?: Car(model = name)
         val pack = lines.any { it == "В ПАЧКЕ" }
         val slots = lines.withIndex().filter { ratio.matches(it.value) }
         val position = slots.lastOrNull()?.value.orEmpty()
         val number = if (pack || slots.size < 2) "" else slots.first().value
+        val base = catalogName(name).copy(number = number, position = position)
         val sku = lines.firstOrNull { skuCode.matches(it) }.orEmpty()
         val rear = cleanLines(back).takeWhile {
             !it.startsWith("АВИТО", true) && !it.contains('₽') && !it.startsWith("ЦЕНА", true)
@@ -239,7 +283,7 @@ object Scan {
         val footer = lines.lastOrNull { it.startsWith("MAINLINE ") || it.startsWith("5-PACK ") ||
             it.startsWith("СКРИНШОТ ") }.orEmpty()
         val driveIndex = lines.indexOfFirst { it in setOf("4WD", "AWD", "FR", "FF", "MR", "RR", "RWD", "FWD") }
-        val notes = if (driveIndex >= 0) lines.drop(driveIndex + 2).takeWhile { it != footer }.joinToString(" ") else ""
+        val notes = if (driveIndex >= 0) lines.drop(driveIndex + 2).takeWhile { it != footer }.joinToString("\n") else ""
         val spec = lines.indexOfFirst { '★' in it || '☆' in it }.takeIf { it >= 0 }
             ?.let { lines.getOrNull(it + 1) }.orEmpty()
         val motor = Regex("""(?<!\S)(?:V\d{1,2}|L\d{2}|RB\d{2}[A-Z]+|Рядная|Sport Coupe|Chrysler)(?!\S)""")
@@ -248,37 +292,33 @@ object Scan {
             val value = lines.getOrNull(lines.indexOfFirst { it.startsWith(units) } - 1).orEmpty()
             return value.takeIf { it.matches(Regex("""(?:до )?[≈~]?[\d ,.–-]{1,14}""")) }.orEmpty()
         }
-        val acceleration = lines.getOrNull(lines.indexOfFirst { it.startsWith("0–100 км/ч") } - 1)
-            ?.removeSuffix(" с").orEmpty()
+        // The third column varies: timed runs, gear or cylinder count, even an F1 result.
+        val third = lines.getOrNull(driveIndex - 2)?.takeIf {
+            lines[driveIndex - 1] != "км/ч" && it.matches(Regex("""[≈~]?[\d.,]+(?: с|-е|-й|-я)?"""))
+        }.orEmpty()
+        val thirdLabel = if (third.isNotEmpty()) lines[driveIndex - 1] else ""
+        val acceleration = if (thirdLabel == "0–100 км/ч") third.removeSuffix(" с") else ""
+        val raceIndex = if (pack) lines.indexOfFirst { it.startsWith("Гран-при") } else -1
+        val teamLine = lines.getOrNull(raceIndex - 1)?.takeIf { " Мотор " in it }.orEmpty()
+        val team = teamLine.substringBefore(" Мотор ")
         val infoStart = rear.indexOfFirst { it.startsWith("Hot Wheels ", true) } + 1
-        val activity = rear.indexOfFirst { it.startsWith("МАША", true) }
+        val activity = rear.indexOfFirst { it.startsWith("МАША,") || it.startsWith("ЗАДАНИЕ ДЛЯ МАШИ") }
+        val firstRow = rear.indexOfFirst { it.startsWith("✓") || it.startsWith("□") }
         val table = rear.indexOfFirst { it.startsWith("НАША СЕРИЯ") || it.contains("Набор собран") }
-        val row = Regex("""^[✓□]\s*(.+?) (\d+/\d+) (\d+/\d+)$""")
-        val race = Regex("""^[✓□]\s*[А-Яа-яЁё -]+ ([A-Za-z].+?) [\d,.]+ км/ч$""")
-        val members = rear.mapNotNull { line ->
-            if (pack) {
-                race.matchEntire(line)?.groupValues?.get(1)
-                    ?.replace(Regex("^Red Bull RB"), "Red Bull Racing RB")
-                    ?.replace(Regex("^Mercedes W"), "Mercedes-AMG W")
-            } else {
-                row.matchEntire(line)?.groupValues?.let {
-                    if (it[2] == number && it[3] == position) base.name else it[1]
-                }
-            }
-        }
-        val tail = rear.drop(rear.indexOfLast { it.startsWith("✓") || it.startsWith("□") } + 1)
-        val answer = if (members.isNotEmpty()) tail.drop(1).joinToString(" ") else ""
+            .takeIf { it >= 0 } ?: firstRow
+        val details = rear.mapNotNull { legacyMember(it, base, pack) }
+        val tail = if (details.isEmpty()) emptyList() else
+            rear.drop(rear.indexOfLast { it.startsWith("✓") || it.startsWith("□") } + 1)
+        // A long table has no note. A short one may have several sentences before the answer title.
+        val heading = tail.dropLast(1).indexOfFirst { it.first().isUpperCase() && !it.endsWith('.') }
+        val answer = if (heading >= 0) tail.drop(heading + 1) else tail
         val extra = buildList {
-            if (pack) lines.firstOrNull { it.startsWith("Гран-при") }?.let { add(it + ".") }
-            // Do not mistake a 0–97 km/h test for the 0–100 km/h figure.
-            if (driveIndex >= 2 && acceleration.isEmpty()) {
-                add(lines[driveIndex - 2] + " " + lines[driveIndex - 1] + ".")
-            }
+            if (thirdLabel.startsWith("0–") && acceleration.isEmpty()) add("$third $thirdLabel.")
         }.joinToString(" ")
         return base.copy(
             no = no, year = year.trim().ifEmpty { base.year },
             release = lines.getOrNull(hw + 1)?.takeIf { it.matches(Regex("""\d{4}""")) }.orEmpty(),
-            number = number, series = series, position = position, sku = sku,
+            series = series, sku = sku,
             kind = when {
                 pack -> packName.find(footer)?.groupValues?.get(1)?.let { "$it-Pack" }.orEmpty()
                 footer.startsWith("MAINLINE") -> "Mainline"
@@ -288,10 +328,18 @@ object Scan {
             interest = stars.drop(5).count { it == '★' }, body = spec.take(motor).trim(),
             engine = spec.drop(motor), power = metric("л. с."), speed = metric("км/ч"),
             acceleration = acceleration, drive = lines.getOrNull(driveIndex).orEmpty(), notes = notes,
+            quarterMile = lines.getOrNull(lines.indexOf("на 402 м") - 1).orEmpty(),
+            metric = if (acceleration.isEmpty()) third else "",
+            metricLabel = if (acceleration.isEmpty()) thirdLabel else "",
+            team = team, teamMotor = teamLine.removePrefix(team).trim(),
+            race = lines.getOrNull(raceIndex).orEmpty(),
             factTitle = if (infoStart in 1 until activity) rear[infoStart] else "",
             fact = if (infoStart in 1 until activity) rear.subList(infoStart + 1, activity).joinToString(" ") else "",
-            task = if (activity in 0 until table) rear.subList(activity, table).joinToString(" ") else "",
-            members = members, answer = answer, bonus = extra
+            taskTitle = rear.getOrNull(activity).orEmpty(),
+            task = if (activity in 0 until table) rear.subList(activity + 1, table).joinToString(" ") else "",
+            members = details.map { it.name }, memberDetails = details,
+            seriesNote = tail.take(heading.coerceAtLeast(0)).joinToString(" "),
+            answerTitle = tail.getOrNull(heading).orEmpty(), answer = answer.joinToString(" "), bonus = extra
         )
     }
 
@@ -316,14 +364,41 @@ object Scan {
         uri.host?.takeIf { uri.scheme == "https" && uri.userInfo == null && value.length <= 2048 }
     }.getOrNull()
 
-    private fun legacySources(doc: PDDocument): List<Source> = doc.pages.flatMap { page ->
-        page.annotations.filterIsInstance<PDAnnotationLink>().mapNotNull {
-            val url = (it.action as? PDActionURI)?.uri ?: return@mapNotNull null
-            val host = webHost(url)?.removePrefix("www.") ?: return@mapNotNull null
-            if (host in setOf("drive.google.com", "market.yandex.ru", "avito.ru", "ozon.ru",
-                    "wildberries.ru", "wb.ru", "ebay.com")) null else Source(host, url)
+    private val excludedSources = setOf("drive.google.com", "market.yandex.ru", "avito.ru", "ozon.ru",
+        "wildberries.ru", "wb.ru", "ebay.com", "meshok.net")
+
+    private fun legacySources(doc: PDDocument): List<Source> {
+        fun source(link: PDAnnotationLink): Source? {
+            val url = (link.action as? PDActionURI)?.uri ?: return null
+            val host = webHost(url)?.lowercase()?.removePrefix("www.") ?: return null
+            if (excludedSources.any { host == it || host.endsWith(".$it") }) return null
+            return Source(host, url)
         }
-    }.distinctBy { it.url }.take(12)
+        // Keep the short captions and left-to-right order printed at the foot of the back.
+        // These are link hitboxes in PDF points, with the origin at the lower left.
+        val page = doc.getPage(1)
+        val box = page.cropBox
+        val footer = page.annotations.filterIsInstance<PDAnnotationLink>().mapNotNull { link ->
+            val r = link.rectangle ?: return@mapNotNull null
+            if (page.rotation != 0 || r.upperRightY > box.lowerLeftY + box.height * .06f) return@mapNotNull null
+            source(link)?.let { it to RectF(r.lowerLeftX - box.lowerLeftX - 1, box.upperRightY - r.upperRightY - 1,
+                r.upperRightX - box.lowerLeftX + 1, box.upperRightY - r.lowerLeftY + 1) }
+        }.sortedBy { it.second.left }.take(12)
+        val all = doc.pages.flatMap { p ->
+            p.annotations.filterIsInstance<PDAnnotationLink>().mapNotNull(::source)
+        }.distinctBy { it.url }.take(12)
+        if (footer.isEmpty()) return all
+        val captions = PDFTextStripperByArea()
+        footer.forEachIndexed { i, (_, rect) -> captions.addRegion(i.toString(), rect) }
+        captions.extractRegions(page)
+        val labelled = footer.mapIndexedNotNull { i, (item, _) ->
+            val text = captions.getTextForRegion(i.toString()).trim()
+            if (text.startsWith("Цена", true) || text.contains('₽')) null
+            else item.copy(title = text.takeIf { it.length in 1..36 && '\n' !in it } ?: item.title)
+        }.distinctBy { it.url }
+        // Some series notes link to a model which does not appear in the footer.
+        return (labelled + all.filterNot { item -> footer.any { it.first.url == item.url } }).take(12)
+    }
 
     // Older five-pack cards show different crops of the SAME high-resolution photo.
     // Recover the visible crop from the picture hitbox, without opening the link.
@@ -332,7 +407,17 @@ object Scan {
         val box = page.cropBox
         val region = page.annotations.filterIsInstance<PDAnnotationLink>().firstOrNull {
             webHost((it.action as? PDActionURI)?.uri.orEmpty()) == "drive.google.com"
-        }?.rectangle ?: return null
+        }?.rectangle ?: run {
+            // The first print run has no hyperlink over the package. Limit the
+            // fallback to its exact 10 × 15 cm page and observed sidebar bounds.
+            if (box.width !in 283.3f..283.6f || box.height !in 425.1f..425.3f) return null
+            val sidebar = page.annotations.filterIsInstance<PDAnnotationLink>().any {
+                val rect = it.rectangle ?: return@any false
+                rect.lowerLeftX in 199f..201f && rect.upperRightX in 277f..279f
+            }
+            if (!sidebar) return null
+            PDRectangle(box.lowerLeftX + 4.7244f, box.upperRightY - 265.987f, 194.646f, 194.645f)
+        }
         if (region.width !in 50f..500f || region.height !in 50f..500f || page.rotation != 0) return null
         val scale = 1200f / maxOf(region.width, region.height)
         val transform = Matrix().apply {

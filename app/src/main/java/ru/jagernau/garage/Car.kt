@@ -7,6 +7,12 @@ import kotlinx.serialization.json.Json
 data class Source(val title: String = "", val url: String = "")
 
 @Serializable
+data class MemberDetail(
+    val name: String, val number: String = "", val position: String = "",
+    val driver: String = "", val speed: String = "", val color: String = ""
+)
+
+@Serializable
 data class Car(
     val id: String = "",
     val no: Int = 0,
@@ -41,7 +47,17 @@ data class Car(
     val url: String = "",
     val edition: String = "",
     val collectible: String = "",
-    val evidence: String = ""
+    val evidence: String = "",
+    val quarterMile: String = "",
+    val metric: String = "",
+    val metricLabel: String = "",
+    val taskTitle: String = "",
+    val answerTitle: String = "",
+    val team: String = "",
+    val teamMotor: String = "",
+    val race: String = "",
+    val seriesNote: String = "",
+    val memberDetails: List<MemberDetail> = emptyList()
 ) {
     val name: String get() = "$make $model".trim()
 }

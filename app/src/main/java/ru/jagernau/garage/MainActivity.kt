@@ -75,6 +75,7 @@ fun GarageApp(g: Garage) {
         when {
             g.settings -> Settings(g)
             g.preview != null -> Preview(g, requireNotNull(g.preview))
+            g.reading != null -> CardReader(g, requireNotNull(g.reading))
             g.draft != null -> Editor(g, requireNotNull(g.draft))
             g.loaded -> {
                 if (g.inStore) Scanner(g)
@@ -224,7 +225,7 @@ private fun Home(g: Garage) {
                 if (results.isEmpty()) item { Text("Совпадений нет", horizontal) }
                 if (!series) {
                     items(results, key = { it.id }) { car ->
-                        Row(horizontal.fillMaxWidth().clip(Round).background(Paper).clickable { g.edit(car) }
+                        Row(horizontal.fillMaxWidth().clip(Round).background(Paper).clickable { g.reading = car }
                             .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Photo(car.front, Modifier.size(78.dp))
                             Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -252,7 +253,7 @@ private fun Home(g: Garage) {
                                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                                 }
                                 cars.forEach { car ->
-                                    TextButton(onClick = { g.edit(car) }) { Text("№ ${car.serial()}  ${car.name}") }
+                                    TextButton(onClick = { g.reading = car }) { Text("№ ${car.serial()}  ${car.name}") }
                                 }
                             }
                         }
@@ -297,7 +298,7 @@ private fun Preview(g: Garage, file: File) {
     val create = rememberLauncherForActivityResult(CreateDocument("application/pdf")) { it?.let(g::export) }
     val count = remember(file) { runCatching { renderer(file).use { it.pageCount } }.getOrDefault(0) }
     Column(Modifier.fillMaxSize()) {
-        Top(if (g.draft == null) "Каталог" else "Карточка 10 × 15 см", back) {
+        Top(if (g.draft == null && g.reading == null) "Каталог" else "Карточка 10 × 15 см", back) {
             IconButton(onClick = {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "application/pdf"

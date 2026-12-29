@@ -1,0 +1,141 @@
+[
+  {
+    "title": "Ford Mustang Mach-E 1400",
+    "url": "https://www.fromtheroad.ford.com/eur/en/articles/2025/electric-power-makes-extreme-performance-the-new-normal",
+    "engine": "Семь электромоторов",
+    "body": "Электропрототип",
+    "drive": "Изменяемый",
+    "power": "≤1400",
+    "fact": "В этой машине семь электромоторов, и инженеры уложили их стопками, как блины."
+  },
+  {
+    "title": "2020 Ford Mustang Shelby GT500",
+    "url": "https://www.fordservicecontent.com/Ford_Content/Catalog/owner_information/2020-Ford-Mustang-Shelby-GT500-Supplement-version-1_su_EN-US_08_2019.pdf",
+    "engine": "V8 5,2 л с нагнетателем",
+    "body": "Купе",
+    "speed": "290",
+    "fact": "Водитель может переключать передачи лепестками под рулем, не снимая с него рук."
+  },
+  {
+    "title": "Ford Mustang GTD",
+    "url": "https://www.fromtheroad.ford.com/us/en/articles/2024/mustang-gtd-is-the-fastest--most-powerful-production-mustang-in",
+    "engine": "V8 5,2 л с нагнетателем",
+    "power": "826",
+    "speed": "325",
+    "specUrl": "https://www.fromtheroad.ford.com/eur/en/articles/2026/whats-new-mustang-gtd",
+    "fact": "На ходу заднее антикрыло меняет наклон, чтобы воздух сильнее прижимал машину к дороге или меньше мешал разгону."
+  },
+  {
+    "title": "'16 Lamborghini Centenario Roadster",
+    "url": "https://www.lamborghini.com/en-en/masterpieces/centenario-roadster",
+    "engine": "V12",
+    "body": "Родстер",
+    "drive": "Полный",
+    "power": "770",
+    "speed": ">350",
+    "acceleration": "2,9",
+    "fact": "Этому родстеру помогают поворачивать даже задние колеса."
+  },
+  {
+    "title": "Lamborghini Huracán Sterrato",
+    "url": "https://www.lamborghini.com/en-en/history/huracan-sterrato",
+    "engine": "V10, 5,2 л",
+    "drive": "Полный",
+    "power": "610",
+    "speed": "260",
+    "acceleration": "3,4",
+    "fact": "Чтобы подвеска лучше справлялась с кочками, машину приподняли на 44 мм по сравнению с Huracán EVO."
+  },
+  {
+    "title": "'71 Lamborghini Miura SV",
+    "url": "https://www.lamborghini.com/en-en/history/miura",
+    "engine": "V12",
+    "power": "385",
+    "speed": ">290",
+    "acceleration": "<5,5",
+    "specUrl": "https://www.lamborghini.com/en-en/news/origin-super-veloce-legacy",
+    "fact": "У ранних Miura вокруг фар были «реснички», а на версии SV их убрали."
+  },
+  {
+    "title": "Porsche 911 Carrera RS 2.7",
+    "url": "https://newsroom.porsche.com/en/press-kits/Porsche-Museum/Porsche-911-Carrera-RS-2.7.html",
+    "engine": "Шестицилиндровый оппозитный",
+    "body": "Купе",
+    "power": "210",
+    "speed": "245",
+    "specUrl": "https://newsroom.porsche.com/de/pressemappen/Porsche-Museum/Porsche-911-Carrera-RS-2.7.html",
+    "fact": "Загнутый вверх спойлер на корме прозвали «утиным хвостом»."
+  },
+  {
+    "title": "Porsche 911 Carrera T",
+    "url": "https://newsroom.porsche.com/en/press-kits/Porsche-Heritage-Experience/Porsche-911-%28Typ-992%29-Carrera-T.html",
+    "fact": "Буква T означает Touring и напоминает о Porsche 911 T образца 1968 года."
+  },
+  {
+    "title": "Mazda 787B",
+    "url": "https://www.mazda.com/en/experience/mspr/motorsports/lemans/mazda787b/",
+    "engine": "R26B, четыре ротора",
+    "body": "Гоночный прототип группы C",
+    "power": "700",
+    "specUrl": "https://www.mazda.com/en/experience/mspr/motorsports/lemans/r26b/",
+    "fact": "В 1991 году Mazda под номером 55 выиграла гонку «24 часа Ле-Мана», проехав 362 круга."
+  },
+  {
+    "title": "Ferrari SF90 Stradale",
+    "url": "https://cdn.ferrari.com/cms/network/media/pdf/pr_ferrari_sf90_stradale_gbr.pdf",
+    "engine": "V8 турбо и 3 электромотора",
+    "body": "Купе",
+    "drive": "Полный",
+    "power": "1000",
+    "speed": "340",
+    "acceleration": "2,5",
+    "fact": "Задним ходом эта Ferrari едет только на электричестве, а бензиновый мотор отдыхает."
+  },
+  {
+    "title": "Ferrari 12Cilindri",
+    "url": "https://cdn.ferrari.com/cms/network/media/pdf/CS_Ferrari_12Cilindri_gbr.pdf",
+    "engine": "Атмосферный V12",
+    "body": "Двухместное купе",
+    "power": "830",
+    "speed": ">340",
+    "acceleration": "2,9",
+    "fact": "Сзади у машины спрятаны две подвижные створки, которые на скорости помогают прижать ее к дороге."
+  },
+  {
+    "title": "Pagani Zonda R",
+    "url": "https://www.pagani.com/zonda-r/",
+    "engine": "Mercedes-AMG V12",
+    "drive": "Задний",
+    "power": "750",
+    "speed": ">350",
+    "acceleration": "2,7",
+    "specUrl": "https://www.pagani.com/it/zonda-r/",
+    "fact": "Коробка передач этой машины успевает сменить передачу за две сотых секунды."
+  },
+  {
+    "title": "Pagani Utopia",
+    "url": "https://www.pagani.com/app/uploads/2022/09/Pagani-Utopia_Press-Release_ENG-2.pdf",
+    "engine": "V12 с двумя турбинами, 6 л",
+    "body": "Купе",
+    "power": "864",
+    "specUrl": "https://www.pagani.com/app/uploads/2022/09/Pagani-Utopia_Dati-tecnici_ITA-2.pdf",
+    "fact": "Механизм под рычагом передач оставили открытым, чтобы было видно, как двигаются его детали."
+  },
+  {
+    "title": "Bugatti Bolide",
+    "url": "https://newsroom.bugatti.com/press-releases/breaking-boundaries-with-the-bugatti-bolide-1",
+    "engine": "W16",
+    "body": "Трековый автомобиль",
+    "power": "1600",
+    "speed": "380",
+    "specUrl": "https://newsroom.bugatti.com/de/pressemeldungen/mit-dem-bugatti-bolide-performance-neu-erfahren-1",
+    "fact": "Воздух на ходу направляется к тормозным дискам и колодкам, чтобы они не перегрелись."
+  },
+  {
+    "title": "BMW M4 GT3",
+    "url": "https://www.bmw-m.com/en/fastlane/motorsport/bmw-automotive-gaming.html",
+    "power": "≤590",
+    "specUrl": "https://www.press.bmwgroup.com/deutschland/article/attachment/T0334350DE/482463#page=6",
+    "fact": "Руль можно снять с настоящего гоночного BMW и без переделок подключить к автосимулятору."
+  }
+]

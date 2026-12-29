@@ -179,8 +179,12 @@ class ScanTest {
         assertEquals(2, car.interest)
         assertEquals("Угадай размер колеса.", car.fact)
         assertEquals(listOf("Ford GT", "Toyota Supra"), car.members)
-        assertTrue(car.task.contains("линейку"))
-        assertTrue(car.answer.contains("размера"))
+        assertEquals("МАША, ПРОВЕРЬ", car.taskTitle)
+        assertEquals("Положи рядом линейку.", car.task)
+        assertEquals("Два автомобиля.", car.seriesNote)
+        assertEquals("Ответ", car.answerTitle)
+        assertEquals("Колеса разного размера.", car.answer)
+        assertEquals(MemberDetail("Ford GT", "17/250", "2/5"), car.memberDetails.first())
         assertFalse(car.toString().contains("АВИТО"))
         assertFalse(car.toString().contains("₽"))
     }
@@ -188,7 +192,33 @@ class ScanTest {
     @Test fun doNotConfuseDifferentTimingTests() {
         val car = Scan.legacy(main.replace("0–100", "0–97"), rear)
         assertEquals("", car.acceleration)
+        assertEquals("4,1 с", car.metric)
+        assertEquals("0–97 км/ч", car.metricLabel)
         assertTrue(car.bonus.contains("0–97 км/ч"))
+    }
+
+    @Test fun preserveCustomStatAndSeparatePaintFromNameWhenThereIsNoTableNote() {
+        val face = main.replace("4,1 с\n0–100 км/ч", "8\nцилиндров")
+            .replace("Тест двигателя.", "Тест двигателя.\nСкорость примерная.")
+        val back = rear.replace("Toyota Supra 13/250", "Toyota Supra светло-синяя 13/250")
+            .replace("Два автомобиля.\n", "")
+        val car = Scan.legacy(face, back)
+        assertEquals("8", car.metric)
+        assertEquals("цилиндров", car.metricLabel)
+        assertEquals("", car.acceleration)
+        assertEquals("Тест двигателя.\nСкорость примерная.", car.notes)
+        assertEquals("", car.seriesNote)
+        assertEquals("Ответ", car.answerTitle)
+        assertEquals("Toyota Supra", car.members.last())
+        assertEquals(MemberDetail("Toyota Supra", "13/250", "5/5", color = "светло-синяя"), car.memberDetails.last())
+    }
+
+    @Test fun missingMetricIsNotCopiedFromSpeed() {
+        val car = Scan.legacy(main.replace("4,1 с\n0–100 км/ч\n", ""), rear)
+        assertEquals("320", car.speed)
+        assertEquals("", car.metric)
+        assertEquals("", car.metricLabel)
+        assertEquals("", Scan.legacy(main.substringBefore("Редкость"), rear).drive)
     }
 
     @Test fun fivePackKeepsTheSeasonAndPositionSeparate() {
@@ -203,6 +233,19 @@ class ScanTest {
             2/5
             АРТИКУЛ
             XYA22
+            TEST RACING Мотор Test
+            Гран-при Италии 2023 / Гонщик Второй
+            Редкость Интерес коллекционеров
+            ★☆☆☆☆ ★★☆☆☆
+            БОЛИД RB19 V6 1,6 л
+            ≈1 000
+            л. с.
+            300,1
+            км/ч
+            2-е
+            место в гонке
+            MR
+            задний привод
             5-PACK СИНИЙ
         """.trimIndent()
         val race = """
@@ -223,6 +266,14 @@ class ScanTest {
         assertEquals("", car.number)
         assertEquals("XYA22", car.sku)
         assertEquals(listOf("Williams FW45", car.name), car.members)
+        assertEquals("TEST RACING", car.team)
+        assertEquals("Мотор Test", car.teamMotor)
+        assertEquals("Гран-при Италии 2023 / Гонщик Второй", car.race)
+        assertEquals("2-е", car.metric)
+        assertEquals("место в гонке", car.metricLabel)
+        assertEquals("Гонщик Второй", car.memberDetails.last().driver)
+        assertEquals("300,1 км/ч", car.memberDetails.last().speed)
+        assertEquals("", car.answer)
     }
 
     @Test(expected = IllegalArgumentException::class)

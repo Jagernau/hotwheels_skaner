@@ -75,6 +75,31 @@ class PrintTest {
         }
     }
 
+    @Test fun widePhotoFillsTheTopAndMovesTheStatsBelowIt() {
+        val image = File.createTempFile("wide", ".jpg", context.cacheDir)
+        val original = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888)
+        original.eraseColor(Color.BLUE)
+        val crop = crop(original, 1f, .5f, .5f, wide = true)
+        try {
+            assertEquals(WIDE_ASPECT, crop.width.toFloat() / crop.height, .01f)
+            image.outputStream().use { crop.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            val pack = car.copy(front = image.absolutePath, series = "Formula 1", kind = "5-Pack")
+            val face = GaragePrint.side(context, pack, listOf(pack), emptyList(), false)
+            try {
+                assertEquals(2 * face.height, 3 * face.width)
+                assertTrue(Color.blue(face.getPixel(375 * 3, 150 * 3)) > 225)
+                assertTrue(Color.red(face.getPixel(20 * 3, 310 * 3)) < 60)
+                assertTrue(Color.red(face.getPixel(20 * 3, 345 * 3)) > 220)
+            } finally {
+                face.recycle()
+            }
+        } finally {
+            crop.recycle()
+            original.recycle()
+            image.delete()
+        }
+    }
+
     @Test fun catalogIsSortedAndHasWholeRowTargetsOnBothPages() {
         val cars = (19 downTo 1).map { car.copy(no = it, url = "https://drive.google.com/file/d/test$it/view") }
         PDDocument.load(GaragePrint.catalog(context, cars)).use { doc ->

@@ -21,6 +21,7 @@ class Garage(val app: Application) : AndroidViewModel(app) {
     var cars by mutableStateOf<List<Car>>(emptyList())
         private set
     var draft by mutableStateOf<Car?>(null)
+    var reading by mutableStateOf<Car?>(null)
     var preview by mutableStateOf<File?>(null)
     var message by mutableStateOf("")
     var busy by mutableStateOf("")
@@ -33,6 +34,8 @@ class Garage(val app: Application) : AndroidViewModel(app) {
     var find by mutableStateOf<Car?>(null)
     var releases by mutableStateOf<List<Release>>(emptyList())
         private set
+    internal var specs: Map<String, Prototype> = emptyMap()
+        private set
     private val reference = File(app.filesDir, "releases-v1.json")
     private var running: Job? = null
 
@@ -44,11 +47,20 @@ class Garage(val app: Application) : AndroidViewModel(app) {
                 else emptyList()
             }
             draft = io { runCatching { codec.decodeFromString<Car>(String(AtomicFile(draftFile).readFully())) }.getOrNull() }
+            specs = io {
+                app.assets.open("prototypes.json").bufferedReader().use {
+                    codec.decodeFromString<List<Prototype>>(it.readText()).associateBy { item -> item.title }
+                }
+            }
             releases = io {
                 app.cacheDir.listFiles()?.filter { it.name.startsWith("scan-") && it.extension == "jpg" }
                     ?.forEach { it.delete() }
-                runCatching { codec.decodeFromString<List<Release>>(String(AtomicFile(reference).readFully())) }
+                val base = app.assets.open("mainline.json").bufferedReader().use {
+                    codec.decodeFromString<List<Release>>(it.readText())
+                }
+                val cache = runCatching { codec.decodeFromString<List<Release>>(String(AtomicFile(reference).readFully())) }
                     .getOrDefault(emptyList())
+                mergeVariants(base, cache)
             }
             if (draft != null) inStore = false
             loaded = true
@@ -147,14 +159,14 @@ class Garage(val app: Application) : AndroidViewModel(app) {
                 if (uri == app.externalUri(capture)) capture.delete()
             }
         try {
-            val result = try { Scan.photos(app, path) }
+            val result = try { Scan.photos(app, path, releases) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 message = "Фото открыто. Введите название вручную или повторите снимок."
                 Car()
             }
             forgetFind()
-            find = result.copy(front = path)
+            find = io { autoFill(result.copy(front = path), releases, specs) }
         } finally { if (find?.front != path) deleteScan(path) }
     }
 
@@ -192,15 +204,16 @@ class Garage(val app: Application) : AndroidViewModel(app) {
         }
         if (fresh.isEmpty()) error("Не удалось прочитать списки HotPeg. Проверьте сеть или откройте источники вручную. Сохраненные списки остались на месте.")
         val years = fresh.map { it.first().year }
-        val updated = (fresh.flatten() + releases.filterNot { it.year in years }).sortedByDescending { it.year }
+        val updated = mergeVariants(releases, fresh.flatten())
         io { reference.writeSafely(codec.encodeToString(updated).toByteArray()) }
         releases = updated
-        if (years.size < guideYears.size) message = "Обновлены списки за ${years.joinToString()}. Остальные годы не загружены, прежние данные сохранены."
+        if (years.size < guideYears.size) message = "Обновлены списки за ${years.joinToString()}. Прежние данные за другие годы сохранены."
+        else message = "Варианты HotPeg обновлены. Данные Mattel сохранены."
     }
 
-    fun cropFront(zoom: Float, x: Float, y: Float) = work("Кадрируем") {
+    fun cropFront(zoom: Float, x: Float, y: Float, wide: Boolean) = work("Кадрируем") {
         val c = requireNotNull(draft)
-        val photo = io { app.persistImage(crop(requireNotNull(thumbnail(c.front, 1800)), zoom, x, y)) }
+        val photo = io { app.persistImage(crop(requireNotNull(thumbnail(c.front, 1800)), zoom, x, y, wide)) }
         draft = c.copy(front = photo)
         rememberDraft()
     }
@@ -209,22 +222,36 @@ class Garage(val app: Application) : AndroidViewModel(app) {
         work(if (online) "Ищем в интернете" else "Читаем упаковку") {
             val c = requireNotNull(draft ?: find)
             val result = if (online) io { service.lookup(c, images) }
-                else Service.Result(Scan.photos(app, c.front))
+                else {
+                    val read = Scan.photos(app, c.front, releases)
+                    val combined = c.fillEmpty(read)
+                    // Never attach a reference for a different car to an existing draft.
+                    val conflict = c.name.isNotBlank() && read.name.isNotBlank() &&
+                        c.name.guideKey() != read.name.guideKey()
+                    Service.Result(if (conflict) read else autoFill(combined, releases, specs))
+                }
             val offered = c.fillEmpty(result.car)
             warnings = result.warnings.joinToString("\n").take(800)
             if (offered == c) message = warnings.ifBlank { "Новых данных нет. Попробуйте снять название крупнее или заполните поля вручную." }
             else pending = offered
         }
 
+    // Give earlier scanner records the same display data as new scans. Leave
+    // imported and hand-edited specifications alone. The saved record is unchanged.
+    internal fun forDisplay(c: Car): Car {
+        if (c.memberDetails.isNotEmpty() || c.sources.none { it.url in posters.values }) return c
+        return autoFill(c, releases, specs)
+    }
+
     fun pdf(catalog: Boolean = false) = work("Собираем PDF") {
-        val c = if (catalog) null else requireNotNull(draft)
+        val c = if (catalog) null else requireNotNull(draft ?: reading)
         c?.problem(cars)?.let { error(it) }
         val collection = if (c == null) cars else cars.replacing(c)
         preview = io {
             val filename = if (c == null) "000_Garage.pdf" else
                 c.serial() + "_" + c.name.take(54).replace(Regex("[^А-Яа-яЁёA-Za-z0-9-]+"), "_") + ".pdf"
             val bytes = if (c == null) GaragePrint.catalog(app, collection)
-                else GaragePrint.card(app, c, collection)
+                else GaragePrint.card(app, forDisplay(c), collection, releases)
             app.transfer(filename).apply { writeSafely(bytes) }
         }
     }

@@ -27,7 +27,7 @@ android {
         }
     }
     buildTypes {
-        debug { applicationIdSuffix '.debug' }
+        debug { applicationIdSuffix (System.getenv('GARAGE_PREVIEW') == '1' ? '.preview' : '.debug') }
         release {
             if (System.getenv('KEYSTORE_PATH')) signingConfig signingConfigs.family
         }

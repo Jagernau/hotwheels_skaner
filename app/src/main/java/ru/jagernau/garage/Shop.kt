@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Muted = Color(0xFFC9DAD3)
 private val Mist = Color(0xFFE6EFE5)
@@ -127,7 +129,7 @@ fun Scanner(g: Garage) {
                     }
                     Text("Сканер", color = Cream, fontWeight = FontWeight.Black, fontSize = 36.sp,
                         modifier = Modifier.padding(top = 4.dp))
-                    Text("Снимите упаковку спереди.", color = Muted, modifier = Modifier.padding(top = 5.dp))
+                    Text("Одно фото спереди. Сразу сверим с Mattel.", color = Muted, modifier = Modifier.padding(top = 5.dp))
                     Image(painterResource(R.drawable.scanner), null,
                         Modifier.padding(vertical = 14.dp).fillMaxWidth().heightIn(max = 180.dp).aspectRatio(320f / 162))
                     Button(onClick = shoot, modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp), shape = TabShape,
@@ -157,24 +159,23 @@ fun Scanner(g: Garage) {
         Result(g, car, shoot, gallery, { manual = true }, { guide = true })
     }
     if (manual) Identify(car ?: Car(), { manual = false }) { updated ->
-        g.find = updated
+        g.find = autoFill(updated, g.releases, g.specs)
         manual = false
     }
     if (guide) AlertDialog(onDismissRequest = { guide = false },
         title = { Text("Справочник Mainline") },
-        text = { Text("Загрузить с HotPeg три годовых списка за 2024–2026 годы? Фотографии и данные гаража остаются на телефоне. После загрузки поиск работает без сети.") },
-        confirmButton = { Button(onClick = { guide = false; g.refreshGuide() }) { Text("Загрузить") } },
+        text = { Text("Постеры Mattel и справочник уже в телефоне. Обновить дополнительные расцветки и артикулы из HotPeg за 2024–2026 годы? Фото и гараж останутся на устройстве.") },
+        confirmButton = { Button(onClick = { guide = false; g.refreshGuide() }) { Text("Обновить") } },
         dismissButton = { TextButton(onClick = { guide = false }) { Text("Отмена") } })
 }
 
 @Composable
 private fun GuideStatus(g: Garage, refresh: () -> Unit) {
-    val years = remember(g.releases) { g.releases.map { it.year }.distinct().sorted() }
+    val count = remember(g.releases) { g.releases.count { it.poster } }
     Panel(Mist) {
-        Headline("Справочник выпусков")
-        Caption(if (years.isEmpty()) "HotPeg • Годы, серии, цвета и особые версии Mainline за 2024–2026 годы."
-            else "На телефоне • HotPeg ${years.joinToString()}. Можно искать без сети.")
-        TextButton(onClick = refresh) { Text(if (years.isEmpty()) "Загрузить справочник" else "Обновить списки") }
+        Headline("Mattel  •  2024–2026")
+        Caption("$count позиций Mainline сверены с постерами. Поиск работает без сети. Если на фото виден артикул, сверим его и на сайте Mattel. Туда уйдет только код.")
+        TextButton(onClick = refresh) { Text("Обновить расцветки HotPeg") }
     }
 }
 
@@ -204,10 +205,8 @@ private fun Identify(car: Car, close: () -> Unit, apply: (Car) -> Unit) {
         confirmButton = { Button(enabled = listOf(c.model, c.number, c.sku, c.series).any { it.isNotBlank() }, onClick = {
             val revised = c.copy(make = c.make.trim(), model = c.model.trim(), number = c.number.trim(),
                 series = c.series.trim(), sku = c.sku.trim().uppercase(), color = c.color.trim(), position = c.position.trim())
-            val sameModel = car.copy(color = revised.color, sku = revised.sku).sameIdentity(revised)
-            apply(if (car.sameIdentity(revised)) revised else if (sameModel)
-                revised.withoutEvidence().copy(sources = revised.sources.filter { it.url.startsWith("https://hotpeg.com/model/") },
-                    fact = "", factTitle = "", bonus = "", task = "", answer = "")
+            apply(if (car.sameIdentity(revised)) revised
+            else if (car.copy(color = revised.color).sameIdentity(revised)) revised.withoutEvidence()
             else Car(front = car.front, make = revised.make,
                 model = revised.model, year = revised.year, release = revised.release, number = revised.number,
                 color = revised.color, series = revised.series, position = revised.position, sku = revised.sku, kind = revised.kind))
@@ -225,6 +224,8 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
     var chosen by remember { mutableStateOf<Release?>(null) }
     val stock = remember(car, g.cars) { matchStock(car, g.cars) }
     val options = remember(car, g.releases) { findReleases(car, g.releases) }
+    val match = options.singleOrNull { row -> car.sources.any { it.url == row.source.url } }
+    var expanded by remember(car) { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val exact = stock.level == MatchLevel.EXACT
     Column(Modifier.fillMaxSize()) {
@@ -238,16 +239,20 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
                 if (car.front.isNotBlank()) FullPhoto(car.front, Modifier.width(108.dp).height(148.dp)
                     .clickable { zoom = car.front })
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("В МАГАЗИНЕ", fontSize = 11.sp, color = Rust, letterSpacing = 1.4.sp, fontWeight = FontWeight.Black)
+                    Text(if (match?.poster == true) "MATTEL  •  MAINLINE" else "В МАГАЗИНЕ", fontSize = 11.sp, color = Rust, letterSpacing = 1.4.sp, fontWeight = FontWeight.Black)
                     Text(car.name.ifBlank { "Название не видно" }, fontWeight = FontWeight.Black,
                         fontSize = 23.sp, lineHeight = 26.sp)
                     val description = details(details(car.year,car.color,car.sku), details(car.release,car.number),
                         details(car.series,car.position))
                     if (description.isNotBlank()) Caption(description)
                     if (car.model.isBlank()) TextButton(onClick = edit) { Text("Ввести модель") }
-                    else if (car.front.isNotEmpty()) Caption("Проверьте надписи на фото")
+                    else if (match?.newModel == true) Text("Новинка ${match.year} года", color = Rust, fontWeight = FontWeight.Bold)
+                    else if (match == null && car.front.isNotEmpty()) Caption("Проверьте надписи на фото")
                 }
             }
+            if (car.model.isNotBlank()) OutlinedButton(
+                onClick = { g.reading = car }, modifier = Modifier.fillMaxWidth(), shape = TabShape
+            ) { Text("Посмотреть карточку", fontWeight = FontWeight.Bold) }
             Panel(when (stock.level) {
                 MatchLevel.EXACT, MatchLevel.MODEL -> Color(0xFFFFE6C7)
                 MatchLevel.NEW -> Color(0xFFE0F3B1)
@@ -273,30 +278,57 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
                     }
                 }
             }
-            Collecting(g, car)
-            if (g.releases.isEmpty()) GuideStatus(g, guide)
-            else Panel {
-                Headline("Варианты выпуска")
-                Caption(if (options.isEmpty()) "В загруженных списках HotPeg совпадений нет. Уточните модель или номер в году."
-                    else "HotPeg • Сравните название, номер и окраску. Нажмите на выпуск, чтобы проверить его.")
-                options.forEach { item ->
-                    val picked = car.sources.any { it.url == item.source.url }
+            if (match?.poster == true) Panel {
+                Headline("Выпуск Mattel  •  ${match.year}")
+                Text(match.label, fontWeight = FontWeight.Bold)
+                Caption(details(match.series, match.slot))
+                val members = car.members.filterNot { it == match.label }
+                if (members.isNotEmpty()) {
+                    var showSeries by remember(match) { mutableStateOf(false) }
+                    TextButton(onClick = { showSeries = !showSeries }) {
+                        Text(if (showSeries) "Скрыть серию" else "Вся серия  •  ${car.members.size}")
+                    }
+                    if (showSeries) car.members.forEachIndexed { index, model ->
+                        Text("${index + 1}.  $model", fontWeight = if (model == match.label) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+                Link(g, "Постер Mattel ${match.year}", posters.getValue(match.year))
+                Caption("Номер из 250 и варианты окраски — данные HotPeg.")
+            }
+            ProductResult(g, car.sku)
+            Collecting(g, car, match)
+            Panel {
+                Headline(if (match == null) "Возможные выпуски" else "Цвета и артикулы")
+                Caption(when {
+                    options.isEmpty() -> "Точного выпуска в справочнике нет. Проверьте надпись или номер на фото."
+                    match == null -> "Выпуск не выбран. Сравните надписи с вариантами ниже. Номера и цвета взяты из HotPeg."
+                    else -> "HotPeg • Выберите окраску, только если она совпадает с машинкой."
+                })
+                val visible = if (match == null || expanded) options else listOf(match)
+                visible.forEach { item ->
+                    val picked = item == match
                     Column(Modifier.fillMaxWidth().clip(TabShape).background(if (picked) Mist else Cream)
                         .clickable { chosen = item }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("${item.year}    ${item.index}/250    ${if (picked) "Выбрано" else "→"}",
+                        Text(details(if (item.poster) "Mattel" else "HotPeg", item.year.toString(), "${item.index}/250"),
                             color = Rust, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text(item.title, fontWeight = FontWeight.Bold)
-                        Caption(details(item.series, item.slot))
-                        if (item.hunt.isNotBlank()) Text("Есть версия ${item.hunt}", color = Rust, fontWeight = FontWeight.Bold)
+                        Text(item.label, fontWeight = FontWeight.Bold)
+                        Caption(details(item.series, item.slot, if (item.newModel) "Новинка года" else ""))
+                        if (item.hunt.isNotBlank()) {
+                            val attribution = if (item.posterTH || item.superListed) "Mattel" else "HotPeg"
+                            Text("$attribution • Есть версия ${item.hunt}", color = Rust, fontWeight = FontWeight.Bold)
+                        }
                         Caption(item.versions.joinToString("  •  "))
                     }
                 }
-                TextButton(onClick = guide) { Text("Обновить списки") }
+                if (match != null && options.size > 1) TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Скрыть другие варианты" else "Другие совпадения")
+                }
+                if (options.isEmpty()) TextButton(onClick = guide) { Text("О справочнике") }
             }
             if (car.fact.isNotBlank() || car.body.isNotBlank() || car.engine.isNotBlank()) Panel {
                 Headline(car.factTitle.ifBlank { "Об автомобиле" })
                 if (car.fact.isNotBlank()) Text(car.fact)
-                Caption(details(car.body,car.engine,car.power.takeIf { it.isNotBlank() }?.plus(" л. с.").orEmpty(),
+                Caption(details(car.body,car.engine,car.drive,car.power.takeIf { it.isNotBlank() }?.plus(" л. с.").orEmpty(),
                     car.speed.takeIf { it.isNotBlank() }?.plus(" км/ч").orEmpty()))
             }
             Panel {
@@ -346,7 +378,7 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
                 Headline(car.name)
                 Caption(details(car.release,car.series,car.number,car.position,car.color,car.sku))
                 if (stock.cars.isNotEmpty()) Text("Уже есть № ${stock.cars.first().serial()}. ${stock.reason}", color = Rust)
-                Text("Сохраним машинку под № ${g.cars.nextNumber().toString().padStart(3, '0')}. Карточку PDF можно оформить позже.")
+                Text("Сохраним машинку под № ${g.cars.nextNumber().toString().padStart(3, '0')}. Карточка откроется по нажатию на машинку в гараже.")
             } },
             confirmButton = { Button(onClick = { close(); g.buy() }) { Text("Добавить") } },
             dismissButton = { TextButton(onClick = close) { Text("Отмена") } })
@@ -354,11 +386,11 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
     chosen?.let { row ->
         val hide = { chosen = null }
         var variant by remember(row) { mutableStateOf("") }
-        AlertDialog(onDismissRequest = hide, title = { Text(row.title) },
+        AlertDialog(onDismissRequest = hide, title = { Text(row.label) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(details(row.year.toString(), "${row.index}/250", row.series, row.slot))
-                    Caption("Если уверены в цвете и версии, выберите их ниже. Можно оставить только выпуск.")
+                    Caption("Артикулы и окраски из HotPeg. Можно оставить только выпуск.")
                     row.versions.forEach { option ->
                         val allowed = variantOf(option) != null
                         Row(Modifier.fillMaxWidth().clip(TabShape).background(if (variant == option) Mist else Paper)
@@ -369,13 +401,13 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
                         }
                     }
                     if (row.hunt.isNotBlank()) Text("Сверьте метки и колеса на самой машинке. Выбор из списка не подтверждает редкость.", color = Rust)
-                    Link(g, "Открыть на HotPeg", row.source.url)
+                    row.references().forEach { Link(g, it.title, it.url) }
                     Caption("Заменим данные находки сведениями о выпуске и серии. Сохраним фото. " +
                         if (variant.isEmpty()) "Цвет и артикул останутся прежними." else "Подставим артикул и указанный цвет выбранной версии.")
                 }
             },
             confirmButton = { Button(onClick = {
-                val selected = row.selectFor(car, g.releases)
+                val selected = row.detailsFor(car, g.releases, g.specs)
                 g.find = variantOf(variant)?.let { (sku, color) ->
                     selected.copy(sku = sku, color = color.ifEmpty { selected.color })
                 } ?: selected
@@ -388,26 +420,57 @@ private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
 }
 
 @Composable
-private fun Collecting(g: Garage, car: Car) {
+private fun Collecting(g: Garage, car: Car, match: Release?) {
     val hints = huntHints(car)
     var more by rememberSaveable { mutableStateOf(false) }
     Panel {
         Headline("Редкость и интерес")
         if (car.hasEvidence) Evidence(g, car)
-        else if (hints.isEmpty()) Caption("Особая версия не подтверждена. По одному названию судить о редкости нельзя.")
+        else if (match?.posterTH == true) {
+            Text("Treasure Hunt", fontWeight = FontWeight.Bold, color = Rust)
+            Caption("Модель отмечена на постере Mattel. Проверьте значок на своем экземпляре.")
+        } else if (match?.superListed == true) {
+            Text("Есть версия Super Treasure Hunt", fontWeight = FontWeight.Bold, color = Rust)
+            Caption("Mattel включила модель в набор Super. Обычная версия может иметь тот же номер.")
+            Link(g, "Набор Mattel ${match.year}", superSets.getValue(match.year))
+        } else if (hints.isEmpty()) Caption("Особая версия не подтверждена. По одному названию судить о редкости нельзя.")
         else {
-            Caption("Для номера ${car.number} в списках Mainline есть особые варианты. Проверьте год и детали.")
+            Caption("HotPeg указывает особые версии для номера ${car.number}. Проверьте год и детали.")
             hints.forEach { (year, label) -> Link(g, "$year • $label", hotPeg(year)) }
         }
         if (more || hints.isNotEmpty()) {
-            Text("Treasure Hunt", fontWeight = FontWeight.Bold)
-            Caption("Ищите пламя в круге на кузове. На картоне за машинкой бывает серебристая эмблема.")
-            Text("Super Treasure Hunt", fontWeight = FontWeight.Bold)
-            Caption("Сверьте буквы TH, блеск краски Spectraflame, резиновые шины Real Riders и золотистое пламя за машинкой. У обычной версии бывает тот же номер.")
+            if (match?.posterTH != true && match?.superListed != true) Text("Treasure Hunt", fontWeight = FontWeight.Bold)
+            if (match?.superListed != true) Caption("Ищите пламя в круге на кузове. На картоне за машинкой бывает серебристая эмблема.")
+            if (match?.posterTH != true && match?.superListed != true) Text("Super Treasure Hunt", fontWeight = FontWeight.Bold)
+            if (match?.posterTH != true) Caption("Сверьте буквы TH, блеск краски Spectraflame, резиновые шины Real Riders и золотистое пламя за машинкой. У обычной версии бывает тот же номер.")
             Link(g, "Mattel • примеры и отличия", MATTEL_HUNTS)
         }
         if (hints.isEmpty()) TextButton(onClick = { more = !more }) {
             Text(if (more) "Свернуть" else "Как отличить TH и Super?")
+        }
+    }
+}
+
+@Composable
+private fun ProductResult(g: Garage, sku: String) {
+    val code = sku.trim().uppercase()
+    if (!productId.matches(code)) return
+    var item by remember(code) { mutableStateOf<MattelProduct?>(null) }
+    var status by remember(code) { mutableStateOf("Сверяем артикул с Mattel…") }
+    LaunchedEffect(code) {
+        val result = withContext(Dispatchers.IO) { runCatching { fetchProduct(code) } }
+        item = result.getOrNull()
+        status = if (result.isFailure) "Нет ответа от Mattel. Доступны встроенные данные."
+            else "В каталоге поддержки Mattel нет карточки по этому коду."
+    }
+    Panel(Mist) {
+        Headline("Артикул  •  $code")
+        val found = item
+        if (found == null) Caption(status)
+        else {
+            Text(details(found.title, found.year), fontWeight = FontWeight.Bold)
+            Caption("Данные службы поддержки Mattel. Сверьте название с упаковкой.")
+            Link(g, found.source.title, found.source.url)
         }
     }
 }

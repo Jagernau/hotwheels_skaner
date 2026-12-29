@@ -1,16 +1,13 @@
 package ru.jagernau.garage
 
 import android.content.Context
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.graphics.PathParser
@@ -34,9 +31,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URI
-import kotlin.math.min
-import kotlin.math.cos
-import kotlin.math.sin
 
 private fun String.key(): String = lowercase().filter(Char::isLetterOrDigit)
 private fun Int.serial(): String = toString().padStart(3, '0')
@@ -69,14 +63,13 @@ private val ink = 0xff082F35.toInt()
 private val teal = 0xff185353.toInt()
 private val lime = 0xffC3E36C.toInt()
 private val flame = 0xffCD3B18.toInt()
-private val amber = 0xffFFB92A.toInt()
 private val rule = 0xffC0C9B9.toInt()
 private val condensed by lazy { Typeface.create("sans-serif-condensed", Typeface.BOLD) }
 private val heavy by lazy { Typeface.create("sans-serif-black", Typeface.ITALIC) }
 private val strong by lazy { Typeface.DEFAULT_BOLD }
 private val regular by lazy { Typeface.DEFAULT }
 
-private data class Target(val rect: RectF, val uri: String)
+internal data class Target(val rect: RectF, val uri: String)
 private data class Sheet(val title: String, val scale: Float, val targets: MutableList<Target>)
 
 /**
@@ -86,13 +79,27 @@ private data class Sheet(val title: String, val scale: Float, val targets: Mutab
 object GaragePrint {
     private const val CARD_SCALE = (72f * 100f / 25.4f) / 420f
 
-    fun card(context: Context, car: Car, collection: List<Car>): ByteArray {
+    private fun Frame.drawCard(context: Context, car: Car, collection: List<Car>, releases: List<Release>, back: Boolean, shopping: Boolean = false) {
+        val layout = CardLayout(context, canvas, sheet.targets)
+        if (back) layout.reverse(car, cardRows(car, collection, releases, shopping), resolveRelease(car, releases))
+        else layout.front(car) { icon(car, 22f, 191f, 258f) }
+    }
+
+    /** Preview a side without creating a file, allocating a garage number or saving a draft. */
+    fun side(context: Context, car: Car, collection: List<Car>, releases: List<Release>, back: Boolean): Bitmap {
+        val bitmap = Bitmap.createBitmap(1260, 1890, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap).apply { scale(3f, 3f) }
+        Frame(canvas, Sheet("", 1f, mutableListOf())).drawCard(context, car, collection, releases, back, shopping = car.no == 0)
+        return bitmap
+    }
+
+    fun card(context: Context, car: Car, collection: List<Car>, releases: List<Release> = emptyList()): ByteArray {
         val safe = car.copy(id = "", front = "", back = "", url = car.url.webUrl().orEmpty(),
             sources = car.sources.filter { it.url.webUrl() != null })
         val title = "№ ${car.no.serial()} · ${car.name}"
         return book(context, title, "card.json", codec.encodeToString(safe)) {
-            page("Машина", 420, 630, CARD_SCALE) { front(car) }
-            page("Серия и задание", 420, 630, CARD_SCALE) { reverse(car, collection) }
+            page("Машина", 420, 630, CARD_SCALE) { drawCard(context, car, collection, releases, false) }
+            page("Серия и задание", 420, 630, CARD_SCALE) { drawCard(context, car, collection, releases, true) }
         }
     }
 
@@ -231,244 +238,7 @@ private class Frame(val canvas: Canvas, val sheet: Sheet) {
         canvas.drawText(fitted.toString(), x.toFloat(), baseline.toFloat(), type)
     }
 
-    private fun paragraph(
-        value: String, y: Int, height: Int, color: Int = ink, initialSize: Int = 15
-    ) {
-        if (value.isBlank()) return
-        val p = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            this.color = color
-            typeface = regular
-        }
-        val text = value.trim().replace(Regex("\\s+"), " ")
-        for (size in initialSize downTo 11) {
-            p.textSize = size.toFloat()
-            val layout = StaticLayout.Builder.obtain(text, 0, text.length, p, 382)
-                .setIncludePad(false)
-                .setMaxLines(if (size == 11) maxOf(1, (height / p.fontSpacing).toInt()) else Int.MAX_VALUE)
-                .setEllipsize(TextUtils.TruncateAt.END)
-                .build()
-            if (layout.height <= height || size == 11) {
-                canvas.save()
-                canvas.translate(19f, y.toFloat())
-                canvas.clipRect(0, 0, 382, height)
-                layout.draw(canvas)
-                canvas.restore()
-                return
-            }
-        }
-    }
-
-    private fun banner(car: Car) {
-        box(6, 6, 414, 624, ink)
-        box(7, 39, 413, 623, paper)
-        checker(20, 15, 5)
-        label("ГАРАЖ МАШИ И ПАПЫ", 62, 28, 255, 14, paper, spacing = .14f)
-        label("№ ${car.no.serial()}", 401, 29, 76, 19, amber, condensed, Paint.Align.RIGHT)
-    }
-
-    private fun photo(car: Car) {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
-        if (car.front.isNotBlank()) BitmapFactory.decodeFile(car.front, opts)
-        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 2048) opts.inSampleSize *= 2
-        opts.inJustDecodeBounds = false
-        val bitmap = if (car.front.isBlank()) null else BitmapFactory.decodeFile(car.front, opts)
-        if (bitmap == null) {
-            box(7, 105, 296, 394, Color.rgb(237, 235, 212))
-            icon(car, 22f, 191f, 258f)
-            label(car.name.uppercase(), 151, 335, 252, 19, teal, condensed, Paint.Align.CENTER)
-            return
-        }
-        // Preserve the nose and tail on wide racing photos, and the blister at the foot of tall packages.
-        val ratio = bitmap.width.toFloat() / bitmap.height
-        val bounds = RectF(7f, 105f, 296f, 394f)
-        val photoPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-        if (ratio > 1.12f || ratio < .9f) {
-            box(7, 105, 296, 394, Color.rgb(237, 235, 212))
-            val scale = 289f / maxOf(bitmap.width, bitmap.height)
-            val h = bitmap.height * scale
-            val w = bitmap.width * scale
-            if (ratio > 1.75f) {
-                val center = 105f + h + (289f - h) / 2f
-                bounds.bottom = 105f + h
-                icon(car, 42f, center - 47f, 218f)
-            } else {
-                bounds.inset((289f - w) / 2, (289f - h) / 2)
-            }
-            canvas.drawBitmap(bitmap, null, bounds, photoPaint)
-        } else {
-            val side = min(bitmap.width, bitmap.height)
-            val x = (bitmap.width - side) / 2
-            val y = (bitmap.height - side) / 2
-            canvas.drawBitmap(bitmap, Rect(x, y, x + side, y + side), bounds, photoPaint)
-        }
-    }
-
-    private fun rating(name: String, count: Int, center: Int) {
-        label(name, center, 416, 183, 14, ink, strong, Paint.Align.CENTER)
-        if (count !in 1..5) {
-            label("—", center, 445, 160, 20, teal, regular, Paint.Align.CENTER)
-            return
-        }
-        repeat(5) { i ->
-            val cx = center + (i - 2) * 23
-            val star = Path()
-            repeat(10) { j ->
-                val angle = (j * 36 - 90) * Math.PI / 180
-                val radius = if (j % 2 == 0) 10.0 else 4.3
-                val px = (cx + radius * cos(angle)).toFloat()
-                val py = (437 + radius * sin(angle)).toFloat()
-                if (j == 0) star.moveTo(px, py) else star.lineTo(px, py)
-            }
-            star.close()
-            brush.color = if (i < count) flame else teal
-            brush.style = if (i < count) Paint.Style.FILL else Paint.Style.STROKE
-            brush.strokeWidth = 1f
-            canvas.drawPath(star, brush)
-            brush.style = Paint.Style.FILL
-        }
-    }
-
-    fun front(car: Car) {
-        banner(car)
-        val showYear = car.year.isNotBlank()
-        label(car.name.uppercase().value(), 16, 85, if (showYear) 270 else 381, 35, ink, heavy)
-        if (showYear) {
-            shape(flame, "M323 48H413V97H303Z")
-            label(car.year, 363, 86, 85, 32, paper, heavy, Paint.Align.CENTER)
-        }
-        photo(car)
-        box(296, 105, 413, 394, ink)
-        val pack = car.kind.contains("pack", true) || car.kind.contains("набор", true)
-        val stats = listOf(
-            "HOT WHEELS" to car.release,
-            (if (pack) "НАБОР" else "В КОЛЛЕКЦИИ") to (if (pack) car.series.ifBlank { car.kind } else car.number),
-            (if (pack) "В НАБОРЕ" else car.series.ifBlank { "В СЕРИИ" }) to car.position,
-            "АРТИКУЛ" to car.sku
-        )
-        stats.forEachIndexed { i, (name, value) ->
-            val top = 105 + i * 72
-            if (i != 0) box(307, top, 402, top + 1, Color.rgb(78, 111, 101))
-            label(name.uppercase(), 354, top + 22, 105, 12, paper, strong, Paint.Align.CENTER)
-            label(value.value(), 354, top + 57, 103, 27, if (i == 3) amber else lime, condensed, Paint.Align.CENTER)
-        }
-        rating("Редкость", car.rarity, 103)
-        rating("Интерес коллекционеров", car.interest, 303)
-        box(18, 458, 402, 460, teal)
-        label(car.body.uppercase().value(), 18, 482, 177, 16, flame, condensed)
-        label(car.engine.value(), 401, 482, 196, 15, ink, strong, Paint.Align.RIGHT)
-        val drive = when (car.drive.uppercase()) {
-            "FR", "MR", "RR", "RWD" -> "задний привод"
-            "FF", "FWD" -> "передний привод"
-            "AWD", "4WD", "4×4", "4X4" -> "полный привод"
-            else -> "привод"
-        }
-        listOf(
-            car.power to "л. с.", car.speed to "км/ч",
-            car.acceleration.let { if (it.lastOrNull()?.isDigit() == true) "$it с" else it } to "0–100 км/ч",
-            car.drive to drive
-        ).forEachIndexed { i, (n, caption) ->
-            val x = 10 + i * 100
-            if (i != 0) box(x, 495, x + 1, 551, rule)
-            label(n.value(), x + 50, 522, 91, 29, ink, condensed, Paint.Align.CENTER)
-            label(caption, x + 50, 545, 92, 12, teal, strong, Paint.Align.CENTER)
-        }
-        paragraph(car.notes, 559, 35, initialSize = 14)
-        box(7, 598, 413, 624, ink)
-        label(car.kind.uppercase().ifBlank { "HOT WHEELS" }, 18, 615, 125, 12, lime, condensed)
-        label(car.color.uppercase(), 401, 615, 246, 12, paper, strong, Paint.Align.RIGHT)
-    }
-
-    fun reverse(car: Car, collection: List<Car>) {
-        banner(car)
-        val members = car.members.map(String::trim).filter(String::isNotEmpty).distinctBy { it.key() }
-            .ifEmpty { listOf(car.name.value()) }
-        val checked = members.map { ownsMember(car, it, collection) }
-        val owned = checked.count { it }
-        val title = car.series.ifBlank { car.kind.ifBlank { "Наш гараж" } }
-        label(title.uppercase(), 16, 83, 265, 33, ink, heavy)
-        label("$owned ИЗ ${members.size}", 401, 71, 108, 25, flame, condensed, Paint.Align.RIGHT)
-        label("в списке", 401, 89, 107, 12, teal, strong, Paint.Align.RIGHT)
-        val seriesInfo = listOf("Hot Wheels ${car.release}".trim(), car.position, car.sku)
-            .filter { it.isNotBlank() }.joinToString("   /   ")
-        label(seriesInfo, 19, 110, 382, 14)
-        box(18, 119, 402, 121, teal)
-        label(car.factTitle.ifBlank { "О машине" }.uppercase(), 19, 139, 382, 17, flame, condensed)
-        paragraph(car.fact.ifBlank {
-            listOf(car.name, car.year, car.body, car.engine, car.color).filter(String::isNotBlank).joinToString(" • ")
-        }, 145, 60)
-
-        box(7, 210, 413, 260, ink)
-        label("ЗАДАНИЕ ДЛЯ МАШИ", 19, 227, 382, 15, lime, condensed)
-        paragraph(car.task.ifBlank { "Найди на машинке три детали, которых нет у других машин в гараже." },
-            230, 28, paper, 14)
-        label("НАША СЕРИЯ", 19, 280, 151, 17, flame, condensed)
-        val progress = when {
-            car.members.isEmpty() -> "Карточка № ${car.no.serial()}"
-            owned == members.size -> "Весь список собран!"
-            else -> "Осталось найти ${members.size - owned}"
-        }
-        label(progress, 401, 280, 225, 14, teal, strong, Paint.Align.RIGHT)
-        box(18, 286, 402, 288, teal)
-
-        // One or two columns. The complete unshortened list is also kept in card.json.
-        val two = members.size > 6
-        val rows = if (two) 7 else 6
-        val cell = if (two) 193 else 383
-        val step = min(25, 125 / min(rows, members.size))
-        members.take(rows * 2).forEachIndexed { index, member ->
-            val x = 20 + index / rows * cell
-            val top = 290 + index % rows * step
-            if (checked[index]) {
-                box(x, top, x + cell - 3, top + step, Color.rgb(227, 236, 205))
-                shape(teal, "M${x + 5} ${top + step / 2}l4 4 7 -8 2 2 -9 10 -6 -6Z")
-            } else {
-                brush.style = Paint.Style.STROKE
-                brush.color = teal
-                brush.strokeWidth = 1f
-                val y = top + step / 2f
-                canvas.drawRect(x + 6f, y - 4f, x + 14f, y + 4f, brush)
-                brush.style = Paint.Style.FILL
-            }
-            label(member, x + 23, top + step / 2 + 5, cell - 30, if (two) 13 else 15, ink,
-                if (checked[index]) strong else regular)
-            box(x, top + step - 1, x + cell - 3, top + step, rule)
-        }
-        if (members.size <= 2) {
-            icon(car, 134f, if (members.size == 1) 335f else 352f, 152f)
-        }
-        val footer = when {
-            car.members.isEmpty() -> "Список серии можно дополнить в гараже."
-            members.size > rows * 2 -> "Еще ${members.size - rows * 2} позиций в приложении"
-            else -> "Галочкой отмечены машины из нашего гаража."
-        }
-        label(footer, 19, 433, 382, 13, teal, regular)
-        box(7, 441, 413, 516, ink)
-        label(if (car.answer.isBlank()) "ИГРА В ГАРАЖЕ" else "ОТВЕТ", 19, 461, 380, 15, lime, condensed)
-        paragraph(car.answer.ifBlank { "Посмотри на машинку десять секунд, закрой глаза и опиши ее по памяти. Папа проверит!" },
-            467, 45, paper, 14)
-        val hasEdition = car.bonus.isBlank() && car.hasEvidence
-        label(when {
-            hasEdition -> "О ВЫПУСКЕ • ${car.edition}"
-            car.bonus.isBlank() -> "ИДЕЯ ДЛЯ ИГРЫ"
-            else -> "ЕЩЕ ОДИН ФАКТ"
-        }, 19, 536, 381, 15, flame, condensed)
-        paragraph(if (hasEdition) car.collectible else car.bonus.ifBlank { "Нарисуй для ${car.name} новую раскраску и придумай свой гоночный номер." },
-            542, 43, ink, 14)
-        box(18, 589, 402, 590, rule)
-        val sources = car.sources.sortedByDescending { hasEdition && it.url == car.evidence }.mapNotNull { item -> item.url.webUrl()?.let { item.title to it } }
-            .distinctBy { it.second }.take(8)
-        if (sources.isEmpty()) label("ГАРАЖ МАШИ И ПАПЫ", 210, 610, 380, 12, teal, strong, Paint.Align.CENTER, .1f)
-        sources.forEachIndexed { i, (name, url) ->
-            val w = 386 / sources.size
-            val left = 17 + i * w
-            type.isUnderlineText = true
-            label(name.ifBlank { "Ссылка ${i + 1}" }, left + w / 2, 610, w - 4, 12, teal, strong, Paint.Align.CENTER)
-            type.isUnderlineText = false
-            sheet.targets.add(Target(RectF(left.toFloat(), 591f, (left + w).toFloat(), 622f), url))
-        }
-    }
-
-    private fun icon(car: Car, x: Float, y: Float, width: Float) {
+    fun icon(car: Car, x: Float, y: Float, width: Float) {
         canvas.save()
         canvas.translate(x, y)
         canvas.scale(width / 240f, width / 240f)
