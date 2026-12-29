@@ -20,7 +20,14 @@ def jpeg():
 
 
 def message(text, urls=()):
-    annotations = [{"type": "url_citation", "url": url} for url in urls]
+    annotations = []
+    for i, url in enumerate(urls, 1):
+        annotation = {"type": "url_citation", "url": url}
+        marker = f"[{i}]"
+        if marker in text:
+            start = text.index(marker)
+            annotation.update(start_index=start, end_index=start + len(marker))
+        annotations.append(annotation)
     return {"status": "completed", "output": [
         {"type": "message", "content": [{"type": "output_text", "text": text,
                                           "annotations": annotations}]}
@@ -45,6 +52,7 @@ class GarageTests(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.data = group_data()
         self.urls = ["https://example.com/toy", "https://example.org/car"]
+        self.report = "toy [1], car [2]"
         self.status = 200
         self.settings = garage.Settings("T" * 36, "K" * 40)
 
@@ -54,7 +62,7 @@ class GarageTests(unittest.IsolatedAsyncioTestCase):
             self.calls.append(json.loads(request.content))
             if self.status != 200:
                 return httpx.Response(self.status, text="restricted error description")
-            result = (message("toy [1], car [2]", self.urls) if "tools" in self.calls[-1]
+            result = (message(self.report, self.urls) if "tools" in self.calls[-1]
                       else message(json.dumps(self.data)))
             return httpx.Response(200, json=result)
 
@@ -106,11 +114,11 @@ class GarageTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(call["store"])
             self.assertNotIn(self.settings.token, str(call))
 
-    async def test_jpegs_without_exif(self):
-        res = await self.post({"images": [jpeg(), jpeg()]})
+    async def test_front_without_exif(self):
+        res = await self.post({"images": [jpeg()]})
         self.assertEqual(res.status_code, 200)
         content = self.calls[0]["input"][0]["content"]
-        self.assertEqual(len(content), 3)
+        self.assertEqual(len(content), 2)
         for item in content[1:]:
             self.assertEqual(item["type"], "input_image")
             raw = base64.b64decode(item["image_url"].split(",")[1])
@@ -119,11 +127,66 @@ class GarageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bad_payloads(self):
         for req in (None, {}, {"car": {"model": 1}}, {"images": ["!"]},
-                    {"images": ["YWJj"]}, {"images": [jpeg()] * 3},
+                    {"images": ["YWJj"]}, {"images": [jpeg()] * 2},
                     {"car": {"sku": "https://example.com/"}}, {"car": {"model": "x" * 161}}):
             res = await self.post(req if req is not None else [])
             self.assertEqual(res.status_code, 422)
         self.assertEqual(self.calls, [])
+
+    def edition_report(self, marker="Метка TH на двери", note="На двери видна метка TH."):
+        # Fictional examples exercise the source binding, not real Mattel data.
+        self.report = ("toy [1], car [2]\nВЫПУСК | Datsun 240Z | 2025 | JBB66 | "
+                       f"Super Treasure Hunt | {marker} | {note} [3]")
+        self.urls[2:] = ["https://creations.mattel.com/products/test-item"]
+
+    async def test_front_and_inline_edition_citation(self):
+        self.edition_report()
+        self.data["toy"].update(evidence="https://injected.org/", rarity=5, interest=5)
+        res = await self.post({"images": [jpeg()], "car": {"year": "’70", "model": "240Z"}})
+        car = res.json()["car"]
+        self.assertEqual(car["edition"], "Super Treasure Hunt")
+        self.assertEqual(car["collectible"], "На двери видна метка TH.")
+        self.assertEqual(car["evidence"], self.urls[2])
+        self.assertEqual(car["sources"][-1], {"title": "Выпуск", "url": self.urls[2]})
+        self.assertNotIn("rarity", car)
+        self.assertNotIn("interest", car)
+
+    async def test_sku_without_photo_not_pack(self):
+        self.edition_report(marker="-")
+        self.urls[2] = "https://www.hwtreasure.com/2025/test-car/"
+        res = await self.post({"car": {"sku": "JBB66"}})
+        self.assertEqual(res.json()["car"]["evidence"], self.urls[2])
+        for hints in ({"sku": "JBB66", "kind": "5-Pack"}, {"sku": "JBB67"},
+                      {"model": "240Z"}, {"model": "300ZX", "sku": "JBB66"},
+                      {"release": "2022", "sku": "JBB66"}):
+            res = await self.post({"car": hints})
+            self.assertNotIn("edition", res.json()["car"])
+
+    async def test_edition_needs_its_own_trusted_link(self):
+        self.edition_report()
+        for bad in ("https://creations.mattel.com.example.org/test", "https://example.org/market",
+                    "https://www.hwtreasure.com/treasure-hunt-checklist/", "https://mattel.com/",
+                    "https://creations.mattel.com/blogs/inside-look/how-to-spot-a-treasure-hunt-car"):
+            self.urls[2] = bad
+            car = (await self.post({"images": [jpeg()]})).json()["car"]
+            self.assertEqual(car["model"], "240Z")
+            self.assertFalse({"edition", "collectible", "evidence"}.intersection(car))
+        self.edition_report()
+        self.report = self.report.replace(" [3]", "\nДругой факт [3]")
+        res = await self.post({"images": [jpeg()]})
+        self.assertNotIn("edition", res.json()["car"])
+
+    async def test_no_marker_no_price_no_rating(self):
+        self.data["story"].update(fact="Это точно Treasure Hunt")
+        self.data["toy"].update(kind="STH")
+        for marker in ("-", "метка TH не видна", "блестящая краска"):
+            self.edition_report(marker=marker)
+            res = await self.post({"images": [jpeg()]})
+            self.assertFalse({"edition", "collectible", "fact", "kind"}.intersection(res.json()["car"]))
+        for note in ("Цена 200 рублей", "Рейтинг 5/5", "В продаже за 2000", "Пример 100 USD", "Чудо ★★★"):
+            self.edition_report(note=note)
+            res = await self.post({"images": [jpeg()]})
+            self.assertNotIn("edition", res.json()["car"])
 
     async def test_size_limits(self):
         with patch.object(garage, "MAX_BODY", 32):

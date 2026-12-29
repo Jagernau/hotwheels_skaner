@@ -2,7 +2,7 @@ name: Garage APK
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/android.yml", "app/**", "server/**", "gradle/**", "gradlew*", "*.gradle", "gradle.properties"]
+    paths: [".github/workflows/android.yml", ".github/scripts/android-device.sh", "app/**", "server/**", "gradle/**", "gradlew*", "*.gradle", "gradle.properties"]
   pull_request:
   workflow_dispatch:
 
@@ -82,7 +82,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m unittest discover -s . -v
   device:
-    name: Android 35 • launch, photos, OCR and PDF
+    name: Android 35 • scanner, garage, OCR and PDF
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -106,10 +106,17 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: ./gradlew --no-daemon connectedDebugAndroidTest
+          script: bash .github/scripts/android-device.sh
+      - uses: actions/upload-artifact@v6
+        if: success()
+        with:
+          name: Scanner-preview-${{ github.run_number }}
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 14
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: Android-test-reports
-          path: app/build/reports/androidTests/
+          path: device-tests.log
           if-no-files-found: ignore

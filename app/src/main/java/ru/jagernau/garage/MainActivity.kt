@@ -76,7 +76,16 @@ fun GarageApp(g: Garage) {
             g.settings -> Settings(g)
             g.preview != null -> Preview(g, requireNotNull(g.preview))
             g.draft != null -> Editor(g, requireNotNull(g.draft))
-            g.loaded -> Home(g)
+            g.loaded -> {
+                if (g.inStore) Scanner(g)
+                else {
+                    BackHandler { g.inStore = true }
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) { Home(g) }
+                        GarageNav(g)
+                    }
+                }
+            }
             else -> Text("Гараж пока недоступен", Modifier.align(Alignment.Center))
         }
     }
@@ -188,7 +197,7 @@ private fun Home(g: Garage) {
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Photo("", Modifier.size(94.dp))
                         Text("С чего начнем?", fontWeight = FontWeight.Black, fontSize = 22.sp)
-                        Text("Снимите упаковку с двух сторон или добавьте готовые карточки из папки на телефоне или Google Диске.", color = Soft)
+                        Text("Сравнивайте находки с вашей коллекцией. Загрузите карточки из папки на телефоне или Google Диске.", color = Soft)
                         OutlinedButton(onClick = { pdfs.launch(arrayOf("application/pdf")) }) { Text("Выбрать карточки PDF") }
                     }
                 }
@@ -263,7 +272,7 @@ private fun Settings(g: Garage) {
                 label = { Text("Адрес HTTPS без /v1/enrich") })
             OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), label = { Text("GARAGE_TOKEN") })
-            Text("Используйте только свой адрес и отдельный токен сервера. Ключ OpenAI остается на сервере. Перед каждым запросом вы выбираете, отправлять ли снимки.", color = Soft)
+            Text("Используйте только свой адрес и отдельный токен сервера. Ключ OpenAI остается на сервере. Перед каждым запросом вы выбираете, отправлять ли фото спереди.", color = Soft)
             MainButton("Сохранить", Modifier.fillMaxWidth()) {
                 runCatching { require(address.isNotBlank()) { "Введите адрес" }; g.service.configure(address, secret.trim()) }
                     .onSuccess { back() }.onFailure { g.message = it.message.orEmpty() }

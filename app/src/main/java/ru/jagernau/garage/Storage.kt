@@ -55,13 +55,15 @@ fun File.writeSafely(bytes: ByteArray) {
     }
 }
 
-fun Context.persistImage(image: Bitmap): String {
-    val dest = File(filesDir, "${UUID.randomUUID()}.jpg")
-    dest.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, 89, it)) }
+fun Context.persistImage(image: Bitmap, temporary: Boolean = false): String {
+    val id = UUID.randomUUID()
+    val dest = if (temporary) File(cacheDir, "scan-$id.jpg") else File(filesDir, "$id.jpg")
+    try { dest.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, 89, it)) } }
+    catch (e: Exception) { dest.delete(); throw e }
     return dest.absolutePath
 }
 
-fun Context.imageFrom(uri: Uri): String {
+fun Context.imageFrom(uri: Uri, temporary: Boolean = false): String {
     val bytes = requireNotNull(contentResolver.openInputStream(uri)).bounded(32 * 1024 * 1024)
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
@@ -78,7 +80,7 @@ fun Context.imageFrom(uri: Uri): String {
         postScale(factor, factor)
     }
     val image = Bitmap.createBitmap(source, 0, 0, source.width, source.height, rotation, true)
-    return persistImage(image)
+    return persistImage(image, temporary)
 }
 
 fun thumbnail(path: String, edge: Int): Bitmap? {
@@ -136,7 +138,7 @@ class Service(private val context: Context) {
     @Serializable data class Result(val car: Car, val warnings: List<String> = emptyList())
     fun lookup(c: Car, photos: Boolean): Result {
         require(base.isNotEmpty()) { "Настройте сервер в гараже" }
-        val pictures = if (!photos) emptyList() else listOf(c.front, c.back).filter { it.isNotBlank() }.map {
+        val pictures = if (!photos) emptyList() else listOf(c.front).filter { it.isNotBlank() }.map {
             val stream = ByteArrayOutputStream()
             check(requireNotNull(thumbnail(it, 800)).compress(Bitmap.CompressFormat.JPEG, 78, stream))
             Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)

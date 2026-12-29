@@ -39,4 +39,22 @@ class CarTest {
         val input = listOf(a,b)
         assertEquals(input, codec.decodeFromString<List<Car>>(codec.encodeToString(input)))
     }
+
+    @Test fun onlyAcceptCompleteEvidenceWithItsOwnLink() {
+        val link = "https://example.org/casting"
+        val result = Car(edition = "Series", collectible = "Описание", evidence = link)
+        assertFalse(a.fillEmpty(result).hasEvidence)
+        assertFalse(a.fillEmpty(result.copy(sources = listOf(Source("Другой", "https://example.org/other")))).hasEvidence)
+        val accepted = a.fillEmpty(result.copy(sources = listOf(Source("Ссылка", link))))
+        assertTrue(accepted.hasEvidence)
+        assertFalse(accepted.copy(sources = emptyList()).hasEvidence)
+        assertFalse(accepted.withoutEvidence().hasEvidence)
+        assertEquals(0, accepted.rarity)
+    }
+    @Test fun explicitVariantKeepsSkuSeparateFromColour() {
+        assertEquals("ABC42" to "Lime Green", variantOf("Lime Green ABC42 (эксклюзив сети)"))
+        assertEquals("ABC42" to "", variantOf("Super Treasure Hunt ABC42"))
+        assertNull(variantOf("ABC42 or ABC43"))
+        assertNull(variantOf("Without code"))
+    }
 }

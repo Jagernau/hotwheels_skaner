@@ -54,6 +54,66 @@ class ScanTest {
         assertEquals("", Scan.parse("BMW M1000").sku)
     }
 
+    @Test fun frontLabelRepairsNumericPairsWithoutDamagingModelOrSku() {
+        val car = Scan.parse("Hot Wheels®\n3+ 0O5/25O\nHW EXOTICS I⁄10\n' 68Ford Torino™ 3+\nSKU: OIL42")
+        assertEquals("Ford Torino", car.name)
+        assertEquals("’68", car.year)
+        assertEquals("5/250", car.number)
+        assertEquals("HW EXOTICS", car.series)
+        assertEquals("1/10", car.position)
+        assertEquals("OIL42", car.sku)
+    }
+
+    @Test fun literalFantasyNameWithoutMakeOrInternet() {
+        val car = Scan.parse("TWIN MILL™\nHW Art Cars\n2/10")
+        assertEquals("TWIN MILL", car.name)
+        assertEquals("", car.make)
+        assertEquals("", Scan.parse("3+\n12/250\nMATTEL").name)
+        assertEquals("Duck N’ Roll", Scan.parse("Duck N’ Roll").model)
+    }
+
+    @Test fun fallbackNeedsBothOneBottomLabelAndOtherPackagingEvidence() {
+        val label = "Moon Jumper"
+        val bottom = listOf("Mattel", "3+", label, "HW Art Cars", "0/5")
+        val text = bottom.joinToString("\n")
+        assertEquals(label, Scan.parse(text, bottom = bottom).model)
+        assertEquals("", Scan.parse(text).model)
+        assertEquals("", Scan.parse(label, bottom = listOf(label)).model)
+        assertEquals("", Scan.parse("$text\nBig City", bottom = bottom + "Big City").model)
+        assertEquals("", Scan.parse("$text\n5-Pack", bottom = bottom).model)
+        assertEquals("", Scan.parse("12/250\nCOLLECT THEM ALL", bottom = listOf("COLLECT THEM ALL")).model)
+    }
+
+    @Test fun twoModelsMustNotInheritAnUnrelatedProductCode() {
+        val car = Scan.parse("'70 Ford Mustang\n'71 Ford Mustang\nAAZ41\n21/250",
+            bottom = listOf("'71 Ford Mustang"))
+        assertEquals("", car.name)
+        assertEquals("", car.sku)
+        assertEquals("", car.number)
+        assertEquals("", Scan.parse("Twin Mill\nBone Shaker\n1/5").model)
+    }
+
+    @Test fun splitBrandAndCodeGuards() {
+        assertEquals("Nissan SKYLINE GT-R", Scan.parse("NISSAN\nSKYLINE GT-R").name)
+        assertEquals("Mercedes-AMG GT", Scan.parse("MERCEDES AMG GT").name)
+        assertEquals("BMW 3 SERIES", Scan.parse("BMW 3 SERIES").name)
+        assertEquals("", Scan.parse("BMW\nM1000").sku)
+        assertEquals("", Scan.parse("Photo JKL20 shelf label").sku)
+    }
+
+    @Test fun scaleIsIgnoredAndZeroIsNotAnAutomaticRarityRating() {
+        val car = Scan.parse("1/64\n0/5\nFord GT")
+        assertEquals("0/5", car.position)
+        assertEquals(0, car.rarity)
+        assertEquals(0, car.interest)
+    }
+
+    @Test fun splitTitlesFromCatalogPreserveUnknownNames() {
+        assertEquals("Rimac", Scan.catalogName("Rimac Nevera").make)
+        assertEquals("’94", Scan.catalogName("'94 Toyota Supra").year)
+        assertEquals("Moon Jumper", Scan.catalogName("Moon Jumper").model)
+    }
+
     // Synthetic cards only. No user photographs, paths or private Drive links.
     private val banner = "ГАРАЖ МАШИ И ПАПЫ № 123"
     private val main = """

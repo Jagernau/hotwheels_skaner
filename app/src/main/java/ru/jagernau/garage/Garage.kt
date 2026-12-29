@@ -29,6 +29,11 @@ class Garage(val app: Application) : AndroidViewModel(app) {
     var warnings by mutableStateOf("")
     var loaded by mutableStateOf(false)
     var settings by mutableStateOf(false)
+    var inStore by mutableStateOf(true)
+    var find by mutableStateOf<Car?>(null)
+    var releases by mutableStateOf<List<Release>>(emptyList())
+        private set
+    private val reference = File(app.filesDir, "releases-v1.json")
     private var running: Job? = null
 
     init {
@@ -39,6 +44,13 @@ class Garage(val app: Application) : AndroidViewModel(app) {
                 else emptyList()
             }
             draft = io { runCatching { codec.decodeFromString<Car>(String(AtomicFile(draftFile).readFully())) }.getOrNull() }
+            releases = io {
+                app.cacheDir.listFiles()?.filter { it.name.startsWith("scan-") && it.extension == "jpg" }
+                    ?.forEach { it.delete() }
+                runCatching { codec.decodeFromString<List<Release>>(String(AtomicFile(reference).readFully())) }
+                    .getOrDefault(emptyList())
+            }
+            if (draft != null) inStore = false
             loaded = true
         }
     }
@@ -103,11 +115,87 @@ class Garage(val app: Application) : AndroidViewModel(app) {
         message = "Машинка удалена с устройства. Экспортированные PDF сохранены."
     }
 
-    fun setPhoto(uri: Uri, front: Boolean) = work("Готовим снимок") {
+    fun setPhoto(uri: Uri) = work("Готовим снимок") {
         val c = requireNotNull(draft)
         val new = io { app.imageFrom(uri) }
-        draft = if (front) c.copy(front = new) else c.copy(back = new)
+        draft = c.copy(front = new).withoutEvidence()
         rememberDraft()
+    }
+
+    private fun deleteScan(path: String?) {
+        val file = path?.takeIf { it.isNotBlank() }?.let(::File) ?: return
+        if (file.parentFile == app.cacheDir && file.name.startsWith("scan-")) file.delete()
+    }
+
+    fun forgetFind() {
+        deleteScan(find?.front)
+        find = null
+        pending = null
+        warnings = ""
+    }
+
+    override fun onCleared() {
+        deleteScan(find?.front)
+        super.onCleared()
+    }
+
+    fun inspect(uri: Uri) = work("Читаем лицевую сторону") {
+        check(draft == null && loaded)
+        val path = try { io { app.imageFrom(uri, temporary = true) } }
+            finally {
+                val capture = app.transfer("shop-camera.jpg")
+                if (uri == app.externalUri(capture)) capture.delete()
+            }
+        try {
+            val result = try { Scan.photos(app, path) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                message = "Фото открыто. Введите название вручную или повторите снимок."
+                Car()
+            }
+            forgetFind()
+            find = result.copy(front = path)
+        } finally { if (find?.front != path) deleteScan(path) }
+    }
+
+    fun buy() = work("Добавляем в гараж") {
+        check(loaded && draft == null)
+        val item = requireNotNull(find)
+        val match = matchStock(item, cars)
+        if (match.level == MatchLevel.EXACT) error("В гараже уже есть № ${match.cars.first().serial()}")
+        val c = item.copy(id = UUID.randomUUID().toString(), no = cars.nextNumber(), back = "", url = "")
+        c.problem(cars)?.let { error(it) }
+        val photo = if (c.front.isNotBlank()) File(app.filesDir, "${UUID.randomUUID()}.jpg") else null
+        val saved = c.copy(front = photo?.absolutePath.orEmpty())
+        try {
+            if (photo != null) io {
+                val src = File(c.front)
+                check(src.parentFile == app.cacheDir && src.name.startsWith("scan-") && src.isFile) {
+                    "Снимок удален из кеша. Сфотографируйте упаковку еще раз."
+                }
+                src.copyTo(photo)
+            }
+            commit(cars.replacing(saved))
+        } catch (e: Exception) {
+            if (e !is CancellationException) photo?.delete()
+            throw e
+        }
+        forgetFind()
+        message = "В гараже • № ${saved.serial()} ${saved.name}"
+    }
+
+    fun refreshGuide() = work("Загружаем справочник") {
+        val fresh = coroutineScope {
+            guideYears.map { year -> async(Dispatchers.IO) {
+                runCatching { downloadReleases(year) }.getOrNull()
+            } }.awaitAll().filterNotNull()
+        }
+        if (fresh.isEmpty()) error("Не удалось прочитать списки HotPeg. Проверьте сеть или откройте источники вручную. Сохраненные списки остались на месте.")
+        val years = fresh.map { it.first().year }
+        val updated = (fresh.flatten() + releases.filterNot { it.year in years }).sortedByDescending { it.year }
+        io { reference.writeSafely(codec.encodeToString(updated).toByteArray()) }
+        releases = updated
+        if (years.size < guideYears.size) message = "Обновлены списки за ${years.joinToString()}. Остальные годы не загружены, прежние данные сохранены."
     }
 
     fun cropFront(zoom: Float, x: Float, y: Float) = work("Кадрируем") {
@@ -119,9 +207,9 @@ class Garage(val app: Application) : AndroidViewModel(app) {
 
     fun suggest(online: Boolean, images: Boolean = false) =
         work(if (online) "Ищем в интернете" else "Читаем упаковку") {
-            val c = requireNotNull(draft)
+            val c = requireNotNull(draft ?: find)
             val result = if (online) io { service.lookup(c, images) }
-                else Service.Result(Scan.photos(app, c.front, c.back))
+                else Service.Result(Scan.photos(app, c.front))
             val offered = c.fillEmpty(result.car)
             warnings = result.warnings.joinToString("\n").take(800)
             if (offered == c) message = warnings.ifBlank { "Новых данных нет. Попробуйте снять название крупнее или заполните поля вручную." }

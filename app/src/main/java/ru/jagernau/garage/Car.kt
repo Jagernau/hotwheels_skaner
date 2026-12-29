@@ -38,7 +38,10 @@ data class Car(
     val sources: List<Source> = emptyList(),
     val front: String = "",
     val back: String = "",
-    val url: String = ""
+    val url: String = "",
+    val edition: String = "",
+    val collectible: String = "",
+    val evidence: String = ""
 ) {
     val name: String get() = "$make $model".trim()
 }
@@ -78,21 +81,38 @@ fun Car.problem(others: List<Car>): String? {
 }
 
 /** Recognition never replaces an existing value or a local reference. */
-fun Car.fillEmpty(other: Car) = copy(
-    make = make.ifBlank { other.make }, model = model.ifBlank { other.model },
-    year = year.ifBlank { other.year }, release = release.ifBlank { other.release },
-    number = number.ifBlank { other.number }, series = series.ifBlank { other.series },
-    position = position.ifBlank { other.position }, sku = sku.ifBlank { other.sku },
-    color = color.ifBlank { other.color }, kind = kind.ifBlank { other.kind },
-    body = body.ifBlank { other.body }, engine = engine.ifBlank { other.engine },
-    power = power.ifBlank { other.power }, speed = speed.ifBlank { other.speed },
-    acceleration = acceleration.ifBlank { other.acceleration }, drive = drive.ifBlank { other.drive },
-    notes = notes.ifBlank { other.notes }, factTitle = factTitle.ifBlank { other.factTitle },
-    fact = fact.ifBlank { other.fact }, task = task.ifBlank { other.task },
-    answer = answer.ifBlank { other.answer }, bonus = bonus.ifBlank { other.bonus },
-    members = members.ifEmpty { other.members.take(60) },
-    sources = (sources + other.sources.filter { it.url.webAddress() }).distinctBy { it.url }.take(12)
-)
+fun Car.fillEmpty(other: Car): Car {
+    val refs = (sources + other.sources.filter { it.url.webAddress() }).distinctBy { it.url }.take(12)
+    val supported = evidence.isBlank() && other.evidence.webAddress() && refs.any { it.url == other.evidence } &&
+        other.edition.isNotBlank() && other.collectible.isNotBlank()
+    return copy(
+        make = make.ifBlank { other.make }, model = model.ifBlank { other.model },
+        year = year.ifBlank { other.year }, release = release.ifBlank { other.release },
+        number = number.ifBlank { other.number }, series = series.ifBlank { other.series },
+        position = position.ifBlank { other.position }, sku = sku.ifBlank { other.sku },
+        color = color.ifBlank { other.color }, kind = kind.ifBlank { other.kind },
+        body = body.ifBlank { other.body }, engine = engine.ifBlank { other.engine },
+        power = power.ifBlank { other.power }, speed = speed.ifBlank { other.speed },
+        acceleration = acceleration.ifBlank { other.acceleration }, drive = drive.ifBlank { other.drive },
+        notes = notes.ifBlank { other.notes }, factTitle = factTitle.ifBlank { other.factTitle },
+        fact = fact.ifBlank { other.fact }, task = task.ifBlank { other.task },
+        answer = answer.ifBlank { other.answer }, bonus = bonus.ifBlank { other.bonus },
+        members = members.ifEmpty { other.members.take(60) },
+        sources = refs,
+        edition = if (supported) other.edition else edition,
+        collectible = if (supported) other.collectible else collectible,
+        evidence = if (supported) other.evidence else evidence
+    )
+}
+
+val Car.hasEvidence get() = edition.isNotBlank() && collectible.isNotBlank() &&
+    evidence.webAddress() && sources.any { it.url == evidence }
+
+fun Car.withoutEvidence() = copy(edition = "", collectible = "", evidence = "")
+
+fun Car.sameIdentity(other: Car) = listOf(make, model, year, release, number, series, position, sku, color, kind) ==
+    listOf(other.make, other.model, other.year, other.release, other.number, other.series, other.position,
+        other.sku, other.color, other.kind)
 
 @Serializable
 data class CatalogLinks(val records: List<Car>) {

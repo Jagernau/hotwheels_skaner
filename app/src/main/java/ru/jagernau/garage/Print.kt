@@ -52,7 +52,8 @@ fun ownsMember(car: Car, member: String, collection: List<Car>): Boolean {
             other.release.trim() == car.release.trim() &&
                 if (series.isNotEmpty()) other.series.key() == series
                 else car.sku.isNotBlank() && other.sku.key() == car.sku.key()
-            )) && (other.model.key() == requested || other.name.key() == requested)
+            )) && (other.model.key() == requested || other.name.key() == requested ||
+                (other.year.isNotBlank() && (other.year + other.name).key() == requested))
     }
 }
 
@@ -445,11 +446,16 @@ private class Frame(val canvas: Canvas, val sheet: Sheet) {
         label(if (car.answer.isBlank()) "ИГРА В ГАРАЖЕ" else "ОТВЕТ", 19, 461, 380, 15, lime, condensed)
         paragraph(car.answer.ifBlank { "Посмотри на машинку десять секунд, закрой глаза и опиши ее по памяти. Папа проверит!" },
             467, 45, paper, 14)
-        label(if (car.bonus.isBlank()) "ИДЕЯ ДЛЯ ИГРЫ" else "ЕЩЕ ОДИН ФАКТ", 19, 536, 381, 15, flame, condensed)
-        paragraph(car.bonus.ifBlank { "Нарисуй для ${car.name} новую раскраску и придумай свой гоночный номер." },
+        val hasEdition = car.bonus.isBlank() && car.hasEvidence
+        label(when {
+            hasEdition -> "О ВЫПУСКЕ • ${car.edition}"
+            car.bonus.isBlank() -> "ИДЕЯ ДЛЯ ИГРЫ"
+            else -> "ЕЩЕ ОДИН ФАКТ"
+        }, 19, 536, 381, 15, flame, condensed)
+        paragraph(if (hasEdition) car.collectible else car.bonus.ifBlank { "Нарисуй для ${car.name} новую раскраску и придумай свой гоночный номер." },
             542, 43, ink, 14)
         box(18, 589, 402, 590, rule)
-        val sources = car.sources.mapNotNull { item -> item.url.webUrl()?.let { item.title to it } }
+        val sources = car.sources.sortedByDescending { hasEdition && it.url == car.evidence }.mapNotNull { item -> item.url.webUrl()?.let { item.title to it } }
             .distinctBy { it.second }.take(8)
         if (sources.isEmpty()) label("ГАРАЖ МАШИ И ПАПЫ", 210, 610, 380, 12, teal, strong, Paint.Align.CENTER, .1f)
         sources.forEachIndexed { i, (name, url) ->

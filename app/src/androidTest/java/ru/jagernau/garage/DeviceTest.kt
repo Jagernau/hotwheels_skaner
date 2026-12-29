@@ -32,6 +32,13 @@ class DeviceTest {
         }
     }
 
+    @Test fun offlineListOnAndroid() {
+        val html = """<li data-toy="ABC42"><b>041</b><a href="/model/example">Galaxy</a>
+            <p>Moon Team 3/5 · Green · ABC42</p></li>"""
+        val releases = parseReleases(2025, html)
+        assertEquals("Galaxy", findReleases(Car(number = "41/250"), releases).single().title)
+    }
+
     @Test fun localPhotoAndRecognition() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val img = Bitmap.createBitmap(1024, 600, Bitmap.Config.ARGB_8888)
@@ -48,7 +55,7 @@ class DeviceTest {
         input.outputStream().use { img.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         val file = ctx.imageFrom(ctx.externalUri(input))
         try {
-            val recognized = runBlocking { Scan.photos(ctx, file, "") }
+            val recognized = runBlocking { Scan.photos(ctx, file) }
             assertTrue("Unexpected OCR result: $recognized",
                 recognized.make == "Ford" || recognized.number == "62/250" || recognized.position == "4/10")
             val small = requireNotNull(thumbnail(file, 160))

@@ -26,27 +26,35 @@ import java.util.UUID
 
 /** Read local pictures only. Results are suggestions for the edit form, never a saved card. */
 object Scan {
-    suspend fun photos(context: Context, front: String, back: String): Car = withContext(Dispatchers.IO) {
-        require(front.isNotBlank() || back.isNotBlank()) { "Выберите хотя бы одно фото." }
+    suspend fun photos(context: Context, front: String): Car = withContext(Dispatchers.IO) {
+        require(front.isNotBlank()) { "Снимите упаковку спереди или выберите фото." }
+        val file = File(front).canonicalFile
+        require(file.parentFile == context.filesDir.canonicalFile || file.parentFile == context.cacheDir.canonicalFile) {
+            "Выберите фото в приложении."
+        }
+        val bitmap = requireNotNull(BitmapFactory.decodeFile(file.path)) { "Не удалось открыть фото." }
         val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
-            suspend fun read(path: String, checkSpine: Boolean): String {
-                if (path.isBlank()) return ""
-                val file = File(path).canonicalFile
-                require(file.parentFile == context.filesDir.canonicalFile) { "Выберите фото в гараже." }
-                val bitmap = requireNotNull(BitmapFactory.decodeFile(file.path)) { "Не удалось открыть фото." }
-                val text = reader.process(InputImage.fromBitmap(bitmap, 0)).await().text
-                // The series is often printed vertically along the blister's right margin.
-                if (checkSpine && parse(text).series.isBlank()) {
-                    for (angle in listOf(90, 270)) {
-                        val rotated = reader.process(InputImage.fromBitmap(bitmap, angle)).await().text
-                        val spine = parse(rotated).series
-                        if (spine.isNotBlank()) return "$text\n$spine"
-                    }
+            suspend fun read(angle: Int) = reader.process(InputImage.fromBitmap(bitmap, angle)).await()
+            val face = read(0)
+            // Unbranded casting names often appear alone on the strip below the blister.
+            val bottom = face.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                val box = line.boundingBox ?: return@mapNotNull null
+                line.text.takeIf {
+                    box.centerY() >= bitmap.height * .6f && box.centerX() / bitmap.width.toFloat() in 0.25f..0.75f &&
+                        box.width() >= bitmap.width * .15f && box.width() > box.height()
                 }
-                return text
             }
-            parse(read(front, true), read(back, false))
+            val initial = parse(face.text, bottom = bottom)
+            if (initial.series.isNotBlank()) return@withContext initial
+            // Use the rotated readings only for the vertical series label and its fraction.
+            for (angle in listOf(90, 270)) {
+                val side = parse(read(angle).text)
+                if (side.series.isNotBlank()) {
+                    return@withContext parse(face.text + "\n" + side.series + " " + side.position, bottom = bottom)
+                }
+            }
+            initial
         } finally {
             reader.close()
         }
@@ -76,10 +84,10 @@ object Scan {
         it.replace("®", "").replace("™", "").replace('\u00a0', ' ').trim().replace(spaces, " ")
     }.filter { it.isNotBlank() }.toList()
 
-    private fun splitTitle(title: String): Car? {
+    private fun splitTitle(title: String, brands: List<String> = makes): Car? {
         val date = titleYear.find(title)
         val name = title.removePrefix(date?.value.orEmpty())
-        val make = makes.firstOrNull { name.startsWith("$it ", true) } ?: return null
+        val make = brands.firstOrNull { name.startsWith("$it ", true) } ?: return null
         val model = name.drop(make.length).trim()
         if (model.isEmpty() || model.length > 60 || model.contains("LICENSE", true) ||
             model.contains("TRADEMARK", true) || model.contains("MOTOR COMPANY", true)) return null
@@ -89,39 +97,113 @@ object Scan {
         })
     }
 
-    internal fun parse(front: String, back: String = ""): Car {
-        val face = cleanLines(front)
-        val reverse = cleanLines(back)
-        val lines = face + reverse
+    private val frontMakes = (makes + listOf(
+        "Abarth", "AMC", "Ariel", "Austin", "Austin-Healey", "Automobili Pininfarina",
+        "BAC", "Buick", "Caterham", "Citroën", "Citroen", "CUPRA", "Daihatsu", "DeLorean", "De Tomaso",
+        "Ducati", "Eagle", "Gordon Murray Automotive", "Harley-Davidson", "Holden", "Infiniti", "International",
+        "Kawasaki", "Lancia", "Lincoln", "Lucid", "Mercury", "MG", "Morgan", "Morris", "NIO",
+        "Noble", "Opel", "Polestar", "Rimac", "Rivian", "Saab", "Saleen", "Scion", "Škoda", "Skoda",
+        "Smart", "Studebaker", "Suzuki", "Triumph", "TVR", "Vauxhall", "Willys", "Yamaha", "Zenvo"
+    )).distinct().sortedByDescending { it.length }
+
+    internal fun catalogName(title: String): Car = splitTitle(title, frontMakes) ?: Car(model = title)
+
+    // These are literal name matches, never a hint about the toy's year, rarity or value.
+    private val castings = setOf(
+        "BONE SHAKER", "TWIN MILL", "TWIN MILL II", "TWIN MILL III", "TWIN MILL GEN-E", "DEORA",
+        "DEORA II", "DEORA III", "RODGER DODGER", "DUCK N' ROLL", "CARBONATOR", "RIP ROD", "LOOPSTER",
+        "FAST FISH", "MAD MANGA", "TRACK MANGA", "SURF CRATE", "BAJA BONE SHAKER",
+        "DAVANCENATOR", "RACE ACE", "24/SEVEN", "GT-SCORCHER", "EL SEGUNDO COUPE", "MIGHTY K",
+        "MOD ROD", "THE NASH", "QUICK BITE", "AISLE DRIVER", "TURTOSHELL", "LA TROCA", "DONUT DRIFTER"
+    )
+    private val roughFraction = Regex(
+        """(?i)(?<![A-Z0-9])([O0-9IL|]{1,3})\s*[/⁄∕]\s*([O0-9IL|]{1,3})(?![A-Z0-9])"""
+    )
+    private val codeRow = Regex(
+        """(?i)^(?:(?:SKU|CODE|ITEM|PRODUCT CODE|АРТИКУЛ)\s*[:#-]?\s*)?([A-Z]{3}\d{2}|[A-Z]{2}\d{3}|[A-Z]\d{4})(?:-[A-Z0-9]{2,8})?$"""
+    )
+    private val nonTitle = Regex(
+        """(?i)\b(?:HOT\s*WHEELS|MATTEL|PACK|TREASURE HUNT|NEW FOR|COLLECT|AGES?|PREMIUM|MAINLINE|SERIES|WARNING|DANGER|CHOKING|HAZARD|LICENSED|PRODUCT|MADE IN|GUARANTEED|LIFETIME|SCAN|SCALE|LIMITED EDITION|SPECIAL FEATURE|TRACK STARS|REAL RIDERS|J IMPORTS|ART CARS|RACE DAY|CAR CULTURE|FAST & FURIOUS)\b"""
+    )
+    private val castingLine = Regex("""[\p{L}\d’'&+.\-() ]{4,44}""")
+    private val ageMark = Regex("""(?:^|\s)\d{1,2}\s*\+(?=\s|$)""")
+    private val compactYear = Regex("""^[’‘'`´]\s*(\d{2})\s*(?=[a-zA-Z])""")
+    private val mercedes = Regex("""(?i)\bMERCEDES (AMG|BENZ)\b""")
+
+    private fun normalizeFront(line: String): String {
+        // Fix OCR confusions only inside a number pair. Never alter letters in a model name or SKU.
+        val normalized = roughFraction.replace(line) { m ->
+            if (m.value.none { it.isDigit() }) m.value
+            else m.value.uppercase().replace('O','0').replace('I','1').replace('L','1')
+                .replace('|','1').replace('⁄','/').replace('∕','/')
+        }
+        return normalized.replace(ageMark, " ").trim().replace(compactYear, "’$1 ")
+            .replace(mercedes, "Mercedes-$1")
+    }
+
+    private fun plausibleCasting(label: String) = castingLine.matches(label) &&
+        label.count { it.isLetter() } >= 3 && !nonTitle.containsMatchIn(label) &&
+        !seriesName.matches(label) && !releaseYear.matches(label) && !codeRow.matches(label) &&
+        !label.startsWith("HW ", true) && frontMakes.none { it.equals(label, true) }
+
+    internal fun parse(front: String, back: String = "", bottom: List<String> = emptyList()): Car {
+        val face = cleanLines(front).map(::normalizeFront).filter { it.isNotBlank() }
+        val lines = face + cleanLines(back)
         val ratios = lines.flatMap { line -> ratio.findAll(line).map {
             it.groupValues[1].toInt() to it.groupValues[2].toInt()
-        }}.filter { (i, n) -> i in 1..n }.distinct()
+        }}.filter { (i, n) ->
+            // A scale such as 1/64 is not a position. Keep a literal 0/5 without guessing rarity.
+            (i in 1..n && !(i == 1 && n in setOf(18, 24, 32, 43, 64))) || (i == 0 && n == 5)
+        }.distinct()
         fun fraction(big: Boolean) = ratios.filter { (_, n) -> (n >= 100) == big }
             .singleOrNull()?.let { (i, n) -> "$i/$n" }.orEmpty()
-        val labels = lines.map { it.replace(ratio, "").trim(' ', '-', '•') }
-        val series = labels.filter { it.length in 3..48 && seriesName.matches(it) && !releaseYear.matches(it) }
+        fun strip(line: String) = line.replace(ratio, "").trim(' ', '-', '•')
+        val labels = lines.map(::strip)
+        fun seriesLabel(label: String) = seriesName.matches(label) && splitTitle(label, frontMakes) == null
+        val series = labels.filter { it.length in 3..48 && seriesLabel(it) && !releaseYear.matches(it) }
             .distinctBy { it.uppercase() }.singleOrNull().orEmpty()
-        val candidates = (if (face.isNotEmpty()) face else reverse).mapNotNull { line ->
-            val title = line.replace(ratio, "").trim(' ', '-', '•')
+        val titles = face.map(::strip)
+        val candidates = titles.mapIndexedNotNull { i, title ->
             val label = explicitName.matchEntire(title)?.groupValues?.get(1)
+            val bare = title.replace(titleYear, "")
+            val next = titles.getOrNull(i + 1).orEmpty()
             when {
-                label != null -> splitTitle(label) ?: Car(model = label)
-                seriesName.matches(title) -> null
-                else -> splitTitle(title)
+                label != null -> catalogName(label)
+                seriesLabel(title) -> null
+                title.uppercase().replace('’', '\'') in castings -> Car(model = title)
+                frontMakes.any { it.equals(bare, true) } && plausibleCasting(next) &&
+                    splitTitle(next, frontMakes) == null -> splitTitle("$title $next", frontMakes)
+                nonTitle.containsMatchIn(title) && !title.endsWith(" SERIES", true) -> null
+                else -> splitTitle(title, frontMakes)
             }
-        }.distinctBy { it.name.uppercase() }
-        val model = candidates.singleOrNull() ?: Car()
-        // e.g. "JXX42-521A". Don't mistake a model such as "BMW M1000" for a product code.
-        val codes = (reverse + face).filter { splitTitle(it) == null && !it.contains("©") }
-            .flatMap { row -> skuCode.findAll(row.uppercase()).map { it.value } }.distinct()
+        }.distinctBy { it.name.uppercase() to it.year }
+        val pack = lines.mapNotNull { packName.find(it)?.groupValues?.get(1) }.distinct().singleOrNull()
+        val kind = pack?.let { "$it-Pack" } ?: if (lines.any { it.equals("Mainline", true) }) "Mainline" else ""
+        if (candidates.size > 1) return Car(kind = kind)
+        val hasLabel = series.isNotEmpty() || fraction(true).isNotEmpty() ||
+            titles.any { it.replace(" ", "").equals("HOTWHEELS", true) }
+        // Only accept an unfamiliar name with one well-positioned line and other package evidence.
+        // Never break a tie between two identified models using their positions in the photograph.
+        val model = when {
+            candidates.isNotEmpty() -> candidates.single()
+            hasLabel && pack == null -> cleanLines(bottom.joinToString("\n")).map { strip(normalizeFront(it)) }
+                .filter { it in titles && plausibleCasting(it) }.distinctBy { it.uppercase() }.singleOrNull()
+                ?.let { Car(model = it) }
+            else -> null
+        } ?: Car()
+        // Do not mistake printed model names (BMW M1000) or stray shelf labels for item codes.
+        val codes = labels.mapIndexedNotNull { i, label ->
+            val previous = labels.getOrNull(i - 1)?.replace(titleYear, "")
+            if (previous != null && frontMakes.any { it.equals(previous, true) }) null
+            else codeRow.matchEntire(label)?.groupValues?.get(1)?.uppercase()
+        }.distinct()
         val release = (lines + face.zipWithNext { a, b -> "$a $b" }).mapNotNull {
             releaseYear.matchEntire(it)?.groupValues?.get(1)
         }.distinct().singleOrNull()
-        val pack = lines.mapNotNull { packName.find(it)?.groupValues?.get(1) }.distinct().singleOrNull()
         return model.copy(
             release = release.orEmpty(), number = fraction(true), series = series,
             position = fraction(false), sku = codes.singleOrNull().orEmpty(),
-            kind = pack?.let { "$it-Pack" } ?: if (lines.any { it.equals("Mainline", true) }) "Mainline" else ""
+            kind = kind
         )
     }
 

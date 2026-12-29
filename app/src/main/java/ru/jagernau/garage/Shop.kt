@@ -1,0 +1,415 @@
+package ru.jagernau.garage
+
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val Muted = Color(0xFFC9DAD3)
+private val Mist = Color(0xFFE6EFE5)
+private val TabShape = RoundedCornerShape(14.dp)
+
+@Composable
+fun FullPhoto(path: String, modifier: Modifier) {
+    val bitmap by produceState<Bitmap?>(null, path) {
+        value = withContext(Dispatchers.IO) { thumbnail(path, 980) }
+    }
+    Box(modifier.clip(TabShape).background(Mist), contentAlignment = Alignment.Center) {
+        val img = bitmap
+        if (img == null) Text("Нет фото", color = Soft, fontSize = 12.sp)
+        else Image(img.asImageBitmap(), "Фото машинки", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    }
+}
+
+@Composable
+fun GarageNav(g: Garage) {
+    Row(Modifier.fillMaxWidth().background(Paper).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(true, false).forEach { store ->
+            val selected = store == g.inStore
+            Surface(onClick = { g.inStore = store }, shape = TabShape, color = if (selected) Ink else Paper,
+                contentColor = if (selected) Lime else Soft, modifier = Modifier.weight(1f)) {
+                Row(Modifier.heightIn(min = 50.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)) {
+                    Icon(if (store) Icons.Default.Search else Icons.Default.Home, null)
+                    Text(if (store) "Сканер" else "Гараж  ${g.cars.size}", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Panel(color: Color = Paper, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(Round).background(color).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+@Composable
+private fun Headline(label: String) {
+    Text(label, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Black, color = Ink)
+}
+
+@Composable
+private fun Caption(label: String) {
+    Text(label, color = Soft, fontSize = 14.sp, lineHeight = 19.sp)
+}
+
+@Composable
+private fun Link(g: Garage, label: String, url: String) {
+    val handler = LocalUriHandler.current
+    if (url.webAddress()) TextButton(onClick = {
+        runCatching { handler.openUri(url) }.onFailure { g.message = "Не удалось открыть ссылку" }
+    }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+        Text("$label  ↗", fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+internal fun Evidence(g: Garage, car: Car) {
+    if (!car.hasEvidence) return
+    Headline(car.edition)
+    Text(car.collectible)
+    Caption("Версия из поиска с ИИ. Сверьте признаки на машинке и в источнике.")
+    Link(g, "Проверить • " + java.net.URI(car.evidence.trim()).host, car.evidence.trim())
+}
+
+@Composable
+fun Scanner(g: Garage) {
+    val ctx = LocalContext.current
+    val photo = remember { ctx.transfer("shop-camera.jpg") }
+    val uri = remember { ctx.externalUri(photo) }
+    val take = rememberLauncherForActivityResult(TakePicture()) { ok ->
+        if (ok) g.inspect(uri) else photo.delete()
+    }
+    val select = rememberLauncherForActivityResult(OpenDocument()) { it?.let(g::inspect) }
+    val shoot: () -> Unit = {
+        photo.delete()
+        runCatching { take.launch(uri) }.onFailure {
+            g.message = "Камера недоступна. Выберите готовый снимок."
+        }
+    }
+    val gallery: () -> Unit = { runCatching { select.launch(arrayOf("image/*")) }
+        .onFailure { g.message = "Не удалось открыть галерею" } }
+    val car = g.find
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    if (car == null) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal = 22.dp, vertical = 22.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Flag()
+                        Text("  МАША И ПАПА", color = Lime, fontWeight = FontWeight.Black,
+                            fontSize = 13.sp, letterSpacing = 1.6.sp)
+                    }
+                    Text("Сканер", color = Cream, fontWeight = FontWeight.Black, fontSize = 36.sp,
+                        modifier = Modifier.padding(top = 16.dp))
+                    Text("Снимите упаковку спереди целиком.", color = Muted, modifier = Modifier.padding(top = 5.dp))
+                    Image(painterResource(R.drawable.scanner), null,
+                        Modifier.padding(vertical = 14.dp).fillMaxWidth().heightIn(max = 180.dp).aspectRatio(320f / 162))
+                    Button(onClick = shoot, modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp), shape = TabShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)) {
+                        Text("Сфотографировать", fontSize = 18.sp, fontWeight = FontWeight.Black)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        TextButton(onClick = gallery) { Text("Из галереи", color = Cream) }
+                        TextButton(onClick = { manual = true }) { Text("Ввести вручную", color = Cream) }
+                    }
+                }
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Panel {
+                        Headline(if (g.cars.isEmpty()) "Есть ли у нас такая?" else "Сравним с гаражом")
+                        if (g.cars.isEmpty()) {
+                            Caption("Загрузите ваши PDF в гараж для сравнения. Проверять выпуски можно уже сейчас.")
+                            TextButton(onClick = { g.inStore = false }) { Text("Перейти в гараж  →", color = Rust) }
+                        } else Caption("Покажем похожие модели и свободные места в серии. Добавление только по вашему решению.")
+                    }
+                    GuideStatus(g) { guide = true }
+                }
+            }
+            GarageNav(g)
+        }
+    } else key(car.front) {
+        BackHandler(onBack = g::forgetFind)
+        Result(g, car, shoot, gallery, { manual = true }, { guide = true })
+    }
+    if (manual) Identify(car ?: Car(), { manual = false }) { updated ->
+        g.find = updated
+        manual = false
+    }
+    if (guide) AlertDialog(onDismissRequest = { guide = false },
+        title = { Text("Справочник Mainline") },
+        text = { Text("Загрузить с HotPeg три годовых списка за 2024–2026 годы? Фотографии и данные гаража остаются на телефоне. После загрузки поиск работает без сети.") },
+        confirmButton = { Button(onClick = { guide = false; g.refreshGuide() }) { Text("Загрузить") } },
+        dismissButton = { TextButton(onClick = { guide = false }) { Text("Отмена") } })
+}
+
+@Composable
+private fun GuideStatus(g: Garage, refresh: () -> Unit) {
+    val years = remember(g.releases) { g.releases.map { it.year }.distinct().sorted() }
+    Panel(Mist) {
+        Headline("Справочник выпусков")
+        Caption(if (years.isEmpty()) "HotPeg • Годы, серии, цвета и особые версии Mainline за 2024–2026 годы."
+            else "На телефоне • HotPeg ${years.joinToString()}. Можно искать без сети.")
+        TextButton(onClick = refresh) { Text(if (years.isEmpty()) "Загрузить справочник" else "Обновить списки") }
+    }
+}
+
+@Composable
+private fun Identify(car: Car, close: () -> Unit, apply: (Car) -> Unit) {
+    var c by remember { mutableStateOf(car) }
+    AlertDialog(onDismissRequest = close, title = { Text("Проверить надписи") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Caption("Начните с модели или номера в году. Заполните только то, что видно.")
+                Field("Марка", c.make) { c = c.copy(make = it) }
+                Field("Модель", c.model) { c = c.copy(model = it) }
+                Field("№ в году, например 16/250", c.number, limit = 12) { c = c.copy(number = it) }
+                Field("Цвет и рисунок", c.color) { c = c.copy(color = it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field("Год авто", c.year, Modifier.weight(1f), 10) { c = c.copy(year = it) }
+                    Field("Выпуск", c.release, Modifier.weight(1f), 4, number = true) { c = c.copy(release = it) }
+                }
+                Field("Серия", c.series) { c = c.copy(series = it) }
+                Field("В серии", c.position, limit = 12) { c = c.copy(position = it) }
+                Field("Артикул", c.sku, limit = 25) { c = c.copy(sku = it) }
+                Field("Тип выпуска", c.kind, limit = 35) { c = c.copy(kind = it) }
+                if (car.sources.isNotEmpty() && !car.sameIdentity(c))
+                    Caption("Изменение данных модели сбросит подсказки из источников.")
+            }
+        },
+        confirmButton = { Button(enabled = listOf(c.model, c.number, c.sku, c.series).any { it.isNotBlank() }, onClick = {
+            val revised = c.copy(make = c.make.trim(), model = c.model.trim(), number = c.number.trim(),
+                series = c.series.trim(), sku = c.sku.trim().uppercase(), color = c.color.trim(), position = c.position.trim())
+            val sameModel = car.copy(color = revised.color, sku = revised.sku).sameIdentity(revised)
+            apply(if (car.sameIdentity(revised)) revised else if (sameModel)
+                revised.withoutEvidence().copy(sources = revised.sources.filter { it.url.startsWith("https://hotpeg.com/model/") },
+                    fact = "", factTitle = "", bonus = "", task = "", answer = "")
+            else Car(front = car.front, make = revised.make,
+                model = revised.model, year = revised.year, release = revised.release, number = revised.number,
+                color = revised.color, series = revised.series, position = revised.position, sku = revised.sku, kind = revised.kind))
+        }) { Text("Проверить") } },
+        dismissButton = { TextButton(onClick = close) { Text("Отмена") } })
+}
+
+private fun details(vararg values: String) = values.filter { it.isNotBlank() }.joinToString("  •  ")
+
+@Composable
+private fun Result(g: Garage, car: Car, shoot: () -> Unit, gallery: () -> Unit,
+                   edit: () -> Unit, guide: () -> Unit) {
+    var modal by rememberSaveable { mutableStateOf("") }
+    var zoom by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf<Release?>(null) }
+    val stock = remember(car, g.cars) { matchStock(car, g.cars) }
+    val options = remember(car, g.releases) { findReleases(car, g.releases) }
+    val scroll = rememberScrollState()
+    val exact = stock.level == MatchLevel.EXACT
+    Column(Modifier.fillMaxSize()) {
+        Top("Находка", g::forgetFind) {
+            TextButton(onClick = edit) { Text("Уточнить", color = Lime, fontWeight = FontWeight.Bold) }
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (car.front.isNotBlank()) FullPhoto(car.front, Modifier.width(108.dp).height(148.dp)
+                    .clickable { zoom = car.front })
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("В МАГАЗИНЕ", fontSize = 11.sp, color = Rust, letterSpacing = 1.4.sp, fontWeight = FontWeight.Black)
+                    Text(car.name.ifBlank { "Название не видно" }, fontWeight = FontWeight.Black,
+                        fontSize = 23.sp, lineHeight = 26.sp)
+                    val description = details(details(car.year,car.color,car.sku), details(car.release,car.number),
+                        details(car.series,car.position))
+                    if (description.isNotBlank()) Caption(description)
+                    if (car.model.isBlank()) TextButton(onClick = edit) { Text("Ввести модель") }
+                    else if (car.front.isNotEmpty()) Caption("Проверьте надписи на фото")
+                }
+            }
+            Panel(when (stock.level) {
+                MatchLevel.EXACT, MatchLevel.MODEL -> Color(0xFFFFE6C7)
+                MatchLevel.NEW -> Color(0xFFE0F3B1)
+                else -> Mist
+            }) {
+                Headline(when (stock.level) {
+                    MatchLevel.EXACT -> "Уже в гараже"
+                    MatchLevel.MODEL -> "Модель есть • сверим версию"
+                    MatchLevel.SIMILAR -> "Есть похожая"
+                    MatchLevel.NEW -> "Похоже, у нас такой нет"
+                    MatchLevel.UNKNOWN -> if (g.cars.isEmpty()) "Сравнение с гаражом" else "Нужны подробности"
+                })
+                Text(stock.reason)
+                Caption(stock.value)
+                stock.cars.forEach { old ->
+                    HorizontalDivider(Modifier.padding(vertical = 5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (old.front.isNotBlank()) FullPhoto(old.front, Modifier.size(78.dp).clickable { zoom = old.front })
+                        Column(Modifier.weight(1f)) {
+                            Text("№ ${old.serial()}  ${old.name}", fontWeight = FontWeight.Bold)
+                            Caption(details(old.year, old.release, old.number, old.series, old.position, old.color, old.sku))
+                        }
+                    }
+                }
+            }
+            Collecting(g, car)
+            if (g.releases.isEmpty()) GuideStatus(g, guide)
+            else Panel {
+                Headline("Варианты выпуска")
+                Caption(if (options.isEmpty()) "В загруженных списках HotPeg совпадений нет. Уточните модель или номер в году."
+                    else "HotPeg • Сравните название, номер и окраску. Нажмите на выпуск, чтобы проверить его.")
+                options.forEach { item ->
+                    val picked = car.sources.any { it.url == item.source.url }
+                    Column(Modifier.fillMaxWidth().clip(TabShape).background(if (picked) Mist else Cream)
+                        .clickable { chosen = item }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${item.year}    ${item.index}/250    ${if (picked) "Выбрано" else "→"}",
+                            color = Rust, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(item.title, fontWeight = FontWeight.Bold)
+                        Caption(details(item.series, item.slot))
+                        if (item.hunt.isNotBlank()) Text("Есть версия ${item.hunt}", color = Rust, fontWeight = FontWeight.Bold)
+                        Caption(item.versions.joinToString("  •  "))
+                    }
+                }
+                TextButton(onClick = guide) { Text("Обновить списки") }
+            }
+            if (car.fact.isNotBlank() || car.body.isNotBlank() || car.engine.isNotBlank()) Panel {
+                Headline(car.factTitle.ifBlank { "Об автомобиле" })
+                if (car.fact.isNotBlank()) Text(car.fact)
+                Caption(details(car.body,car.engine,car.power.takeIf { it.isNotBlank() }?.plus(" л. с.").orEmpty(),
+                    car.speed.takeIf { it.isNotBlank() }?.plus(" км/ч").orEmpty()))
+            }
+            Panel {
+                Headline("Проверить источники")
+                car.sources.filter { it.url != car.evidence }.forEach { Link(g, it.title.ifBlank { "Источник" }, it.url) }
+                Link(g, "Mattel • годовые постеры", MATTEL_POSTERS)
+                Link(g, "HWtreasure • списки TH и Super", HUNT_LIST)
+                if (car.name.isNotBlank() || car.sku.isNotBlank()) {
+                    val term = listOf("site:mattel.com", "Hot Wheels", car.name, car.sku, car.release).joinToString(" ")
+                    Link(g, "Поиск модели на сайтах Mattel", "https://www.google.com/search?q=" +
+                        java.net.URLEncoder.encode(term.trim(), "UTF-8"))
+                }
+                OutlinedButton(onClick = { if (g.service.base.isEmpty()) g.settings = true else modal = "lookup" },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(if (g.service.base.isEmpty()) "Настроить поиск с ИИ" else "Узнать больше с ИИ")
+                }
+            }
+            TextButton(onClick = gallery, modifier = Modifier.fillMaxWidth()) { Text("Другая фотография из галереи") }
+        }
+        Row(Modifier.fillMaxWidth().background(Paper).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = shoot, modifier = Modifier.weight(1f).heightIn(min = 52.dp), shape = TabShape,
+                contentPadding = PaddingValues(6.dp)) { Text("Следующая") }
+            Button(onClick = {
+                if (car.model.isBlank() || exact) edit() else modal = "buy"
+            }, modifier = Modifier.weight(1.25f).heightIn(min = 52.dp), shape = TabShape,
+                colors = ButtonDefaults.buttonColors(containerColor = if (exact) Ink else Rust),
+                contentPadding = PaddingValues(6.dp)) {
+                Text(when {
+                    exact -> "Другая версия?"
+                    car.model.isBlank() -> "Указать модель"
+                    else -> "Добавить в гараж"
+                }, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    if (zoom.isNotEmpty()) Dialog(onDismissRequest = { zoom = "" }) {
+        Column(Modifier.clip(Round).background(Paper).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            FullPhoto(zoom, Modifier.fillMaxWidth().weight(1f, fill = false))
+            TextButton(onClick = { zoom = "" }) { Text("Закрыть") }
+        }
+    }
+    val close = { modal = "" }
+    when (modal) {
+        "lookup" -> Lookup(g, car, close)
+        "buy" -> AlertDialog(onDismissRequest = close, title = { Text("Добавить в гараж?") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Headline(car.name)
+                Caption(details(car.release,car.series,car.number,car.position,car.color,car.sku))
+                if (stock.cars.isNotEmpty()) Text("Уже есть № ${stock.cars.first().serial()}. ${stock.reason}", color = Rust)
+                Text("Сохраним машинку под № ${g.cars.nextNumber().toString().padStart(3, '0')}. Карточку PDF можно оформить позже.")
+            } },
+            confirmButton = { Button(onClick = { close(); g.buy() }) { Text("Добавить") } },
+            dismissButton = { TextButton(onClick = close) { Text("Отмена") } })
+    }
+    chosen?.let { row ->
+        val hide = { chosen = null }
+        var variant by remember(row) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = hide, title = { Text(row.title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(details(row.year.toString(), "${row.index}/250", row.series, row.slot))
+                    Caption("Если уверены в цвете и версии, выберите их ниже. Можно оставить только выпуск.")
+                    row.versions.forEach { option ->
+                        val allowed = variantOf(option) != null
+                        Row(Modifier.fillMaxWidth().clip(TabShape).background(if (variant == option) Mist else Paper)
+                            .clickable(enabled = allowed) { variant = if (variant == option) "" else option }
+                            .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (allowed) Checkbox(variant == option, onCheckedChange = null)
+                            Text(option, Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    if (row.hunt.isNotBlank()) Text("Сверьте метки и колеса на самой машинке. Выбор из списка не подтверждает редкость.", color = Rust)
+                    Link(g, "Открыть на HotPeg", row.source.url)
+                    Caption("Заменим данные находки сведениями о выпуске и серии. Сохраним фото. " +
+                        if (variant.isEmpty()) "Цвет и артикул останутся прежними." else "Подставим артикул и указанный цвет выбранной версии.")
+                }
+            },
+            confirmButton = { Button(onClick = {
+                val selected = row.selectFor(car, g.releases)
+                g.find = variantOf(variant)?.let { (sku, color) ->
+                    selected.copy(sku = sku, color = color.ifEmpty { selected.color })
+                } ?: selected
+                hide()
+            }) { Text("Выбрать выпуск") } },
+            dismissButton = { TextButton(onClick = hide) { Text("Отмена") } })
+    }
+    Proposal(g) { g.find = it }
+    LaunchedEffect(car) { scroll.scrollTo(0) }
+}
+
+@Composable
+private fun Collecting(g: Garage, car: Car) {
+    val hints = huntHints(car)
+    var more by rememberSaveable { mutableStateOf(false) }
+    Panel {
+        Headline("Редкость и интерес")
+        if (car.hasEvidence) Evidence(g, car)
+        else if (hints.isEmpty()) Caption("Особая версия не подтверждена. По одному названию судить о редкости нельзя.")
+        else {
+            Caption("Для номера ${car.number} в списках Mainline есть особые варианты. Проверьте год и детали.")
+            hints.forEach { (year, label) -> Link(g, "$year • $label", hotPeg(year)) }
+        }
+        if (more || hints.isNotEmpty()) {
+            Text("Treasure Hunt", fontWeight = FontWeight.Bold)
+            Caption("Ищите пламя в круге на кузове. На картоне за машинкой бывает серебристая эмблема.")
+            Text("Super Treasure Hunt", fontWeight = FontWeight.Bold)
+            Caption("Сверьте буквы TH, блеск краски Spectraflame, резиновые шины Real Riders и золотистое пламя за машинкой. У обычной версии бывает тот же номер.")
+            Link(g, "Mattel • примеры и отличия", MATTEL_HUNTS)
+        }
+        if (hints.isEmpty()) TextButton(onClick = { more = !more }) {
+            Text(if (more) "Свернуть" else "Как отличить TH и Super?")
+        }
+    }
+}

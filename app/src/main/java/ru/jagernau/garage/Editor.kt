@@ -26,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun Field(title: String, text: String, modifier: Modifier = Modifier,
+internal fun Field(title: String, text: String, modifier: Modifier = Modifier,
                   limit: Int = 70, multi: Boolean = false, number: Boolean = false, set: (String) -> Unit) {
     OutlinedTextField(text, { value ->
         if (value.length <= limit && (!number || value.all(Char::isDigit))) set(value)
@@ -49,7 +49,9 @@ fun Editor(g: Garage, car: Car) {
     val back = { if (old == car || (old == null && car == Car(id = car.id, no = g.cars.nextNumber())))
         g.closeEditor() else modal = "discard" }
     BackHandler(onBack = back)
-    val put: (Car) -> Unit = { g.draft = it }
+    val put: (Car) -> Unit = {
+        g.draft = if (car.hasEvidence && (!it.sameIdentity(car) || !it.hasEvidence)) it.withoutEvidence() else it
+    }
     Column(Modifier.fillMaxSize()) {
         Top("Машинка № ${car.serial()}", back) {
             if (old != null) IconButton(onClick = { modal = "delete" }) { Icon(Icons.Default.Delete, "Удалить", tint = Cream) }
@@ -74,7 +76,7 @@ fun Editor(g: Garage, car: Car) {
                         Photos(g,car)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { g.suggest(false) }, modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(6.dp), enabled = car.front.isNotEmpty() || car.back.isNotEmpty()) {
+                                contentPadding = PaddingValues(6.dp), enabled = car.front.isNotEmpty()) {
                                 Text("Прочитать фото")
                             }
                             Button(onClick = { if (g.service.base.isEmpty()) g.settings = true else modal = "lookup" },
@@ -130,13 +132,17 @@ fun Editor(g: Garage, car: Car) {
                             }
                         }
                         Field("Пояснение к характеристикам",car.notes, limit = 160, multi = true) { put(car.copy(notes = it)) }
+                        if (car.hasEvidence) {
+                            Evidence(g, car)
+                            TextButton(onClick = { put(car.withoutEvidence()) }) { Text("Убрать сведения о выпуске") }
+                        }
                         Heading("Личные отметки")
                         Text("Ноль означает, что оценка не выставлена.", color = Soft)
                         Stars("Редкость", car.rarity) { put(car.copy(rarity = it)) }
                         Stars("Интерес коллекционеров", car.interest) { put(car.copy(interest = it)) }
                     }
                     else -> {
-                        Heading("Оборотная сторона")
+                        Heading("Оборот PDF")
                         Field("Заголовок", car.factTitle) { put(car.copy(factTitle = it)) }
                         Field("История или загадка", car.fact, limit = 300, multi = true) { put(car.copy(fact = it)) }
                         Field("Задание для Маши", car.task, limit = 150, multi = true) { put(car.copy(task = it)) }
@@ -189,22 +195,30 @@ fun Editor(g: Garage, car: Car) {
                     Text(if (remove) "Удалить" else "Выйти", color = Rust) } },
                 dismissButton = { TextButton(onClick = { modal = "" }) { Text("Отмена") } })
         }
-        "lookup" -> {
-            var photos by remember { mutableStateOf(false) }
-            AlertDialog(onDismissRequest = { modal = "" }, title = { Text("Дополнить карточку?") },
-                text = {
-                    Column {
-                        Text("Данные о модели уйдут на ${g.service.base} и в OpenAI для поиска. Запрос может стоить денег. Изменения можно проверить.")
-                        if (car.front.isNotBlank() || car.back.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(photos, { photos = it })
-                            Text("Приложить снимки")
-                        }
-                    }
-                },
-                dismissButton = { TextButton(onClick = { modal = "" }) { Text("Отмена") } },
-                confirmButton = { Button(onClick = { modal = ""; g.suggest(true, photos) }) { Text("Искать") } })
-        }
+        "lookup" -> Lookup(g, car) { modal = "" }
     }
+    Proposal(g) { g.draft = it }
+}
+
+@Composable
+internal fun Lookup(g: Garage, car: Car, close: () -> Unit) {
+    var photos by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = { close() }, title = { Text("Дополнить карточку?") },
+        text = {
+            Column {
+                Text("Данные о модели уйдут на ${g.service.base} и в OpenAI для поиска. Запрос может стоить денег. Изменения можно проверить.")
+                if (car.front.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(photos, { photos = it })
+                    Text("Приложить фото спереди")
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = { close() }) { Text("Отмена") } },
+        confirmButton = { Button(onClick = { close(); g.suggest(true, photos) }) { Text("Искать") } })
+}
+
+@Composable
+internal fun Proposal(g: Garage, put: (Car) -> Unit) {
     g.pending?.let { proposal ->
         val changes = listOf("Марка" to proposal.make, "Модель" to proposal.model,
             "Год авто" to proposal.year, "Выпуск" to proposal.release, "Номер" to proposal.number,
@@ -219,6 +233,7 @@ fun Editor(g: Garage, car: Car) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Заполнятся только пустые поля. Проверьте данные перед печатью.", color = Rust)
                     if (g.warnings.isNotBlank()) Text(g.warnings)
+                    if (proposal.hasEvidence) Evidence(g, proposal)
                     changes.filter { it.second.isNotBlank() }.forEach { (k, v) -> Text("$k • $v") }
                     val handler = LocalUriHandler.current
                     proposal.sources.forEach { s ->
@@ -246,28 +261,25 @@ private fun Stars(label: String, n: Int, update: (Int) -> Unit) {
 @Composable
 private fun Photos(g: Garage, car: Car) {
     val context = LocalContext.current
-    var front by rememberSaveable { mutableStateOf(true) }
     var choice by rememberSaveable { mutableStateOf(false) }
     var cropping by rememberSaveable { mutableStateOf(false) }
     val uri = remember { context.externalUri(context.transfer("camera.jpg")) }
-    val take = rememberLauncherForActivityResult(TakePicture()) { ok -> if (ok) g.setPhoto(uri, front) }
-    val select = rememberLauncherForActivityResult(OpenDocument()) { it?.let { path -> g.setPhoto(path, front) } }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(car.front,car.back).forEachIndexed { i, path ->
-            Column(Modifier.weight(1f).clipForPhoto { front = i == 0; choice = true },
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                if (path.isBlank()) {
-                    Box(Modifier.fillMaxWidth().height(100.dp).background(ColorPanel), contentAlignment = Alignment.Center) {
-                        Text("＋", fontSize = 32.sp, color = Ink)
-                    }
-                } else Photo(path, Modifier.fillMaxWidth().height(132.dp))
-                Text(if (i == 0) "Лицевая сторона" else "Оборот", fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp))
+    val take = rememberLauncherForActivityResult(TakePicture()) { ok -> if (ok) g.setPhoto(uri) }
+    val select = rememberLauncherForActivityResult(OpenDocument()) { it?.let(g::setPhoto) }
+    Column(Modifier.fillMaxWidth().clipForPhoto { choice = true },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        if (car.front.isBlank()) {
+            Box(Modifier.fillMaxWidth().height(104.dp).background(ColorPanel), contentAlignment = Alignment.Center) {
+                Text("＋  Добавить фото спереди", fontWeight = FontWeight.Bold, color = Ink)
             }
+        } else {
+            FullPhoto(car.front, Modifier.fillMaxWidth().height(175.dp))
+            Text("Заменить или кадрировать", fontWeight = FontWeight.Bold,
+                fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp))
         }
     }
     if (choice) AlertDialog(onDismissRequest = { choice = false },
-        title = { Text(if (front) "Фото для карточки" else "Оборот для чтения") },
+        title = { Text("Фото спереди") },
         text = {
             Column {
                 TextButton(onClick = {
@@ -275,11 +287,13 @@ private fun Photos(g: Garage, car: Car) {
                     runCatching { take.launch(uri) }.onFailure { g.message = "Камера недоступна. Выберите готовый снимок." }
                 }) { Text("Снять на камеру") }
                 TextButton(onClick = { choice = false; select.launch(arrayOf("image/*")) }) { Text("Выбрать файл") }
-                if (front && car.front.isNotBlank()) TextButton(onClick = { choice = false; cropping = true }) { Text("Кадрировать") }
-                if ((if (front) car.front else car.back).isNotBlank()) TextButton(onClick = {
-                    g.draft = if (front) car.copy(front = "") else car.copy(back = "")
-                    choice = false
-                }) { Text("Убрать фото", color = Rust) }
+                if (car.front.isNotBlank()) {
+                    TextButton(onClick = { choice = false; cropping = true }) { Text("Кадрировать") }
+                    TextButton(onClick = {
+                        g.draft = car.copy(front = "").withoutEvidence()
+                        choice = false
+                    }) { Text("Убрать фото", color = Rust) }
+                }
             }
         }, confirmButton = { TextButton(onClick = { choice = false }) { Text("Закрыть") } })
     if (cropping) {
