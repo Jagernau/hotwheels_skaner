@@ -1,0 +1,177 @@
+package ru.jagernau.garage
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScanTest {
+    @Test fun explicitFictionalNameDoesNotNeedAManufacturer() {
+        val car = Scan.parse("Model: Treasure Rocket\n3/10")
+        assertEquals("Treasure Rocket", car.model)
+        assertEquals("", car.make)
+        assertEquals("", car.year)
+    }
+
+    @Test fun packageFieldsAreIndependent() {
+        val car = Scan.parse(
+            "HOT WHEELS® 2024\n005 / 250\nHW Race Day™ 3/10\n1990 MAZDA MX-5",
+            "© 2022 Mattel\nABX42-521A"
+        )
+        assertEquals("Mazda", car.make)
+        assertEquals("MX-5", car.model)
+        assertEquals("1990", car.year)
+        assertEquals("2024", car.release)
+        assertEquals("5/250", car.number)
+        assertEquals("3/10", car.position)
+        assertEquals("HW Race Day", car.series)
+        assertEquals("ABX42", car.sku)
+    }
+
+    @Test fun neverGuessCenturyOrReadCopyrightAsToyRelease() {
+        val car = Scan.parse("’68 Ford Mustang\n15/365\n1/5", "©2020 Mattel, Inc.")
+        assertEquals("Ford", car.make)
+        assertEquals("’68", car.year)
+        assertEquals("", car.release)
+        assertEquals("15/365", car.number)
+        assertEquals("", car.kind)
+    }
+
+    @Test fun conflictsRequireReview() {
+        val car = Scan.parse("Ferrari F40\nFord GT\n5-Pack\n11/10", "AAZ41\nBBB12")
+        assertEquals("", car.make)
+        assertEquals("", car.model)
+        assertEquals("", car.position)
+        assertEquals("", car.sku)
+        assertEquals("5-Pack", car.kind)
+    }
+
+    @Test fun multiWordBrandsAndModelCodes() {
+        val car = Scan.parse("Aston Martin Vantage\nHW\n2026")
+        assertEquals("Aston Martin", car.make)
+        assertEquals("Vantage", car.model)
+        assertEquals("2026", car.release)
+        assertEquals("", Scan.parse("BMW M1000").sku)
+    }
+
+    // Synthetic cards only. No user photographs, paths or private Drive links.
+    private val banner = "ГАРАЖ МАШИ И ПАПЫ № 123"
+    private val main = """
+        $banner
+        FORD GT 2005
+        HOT WHEELS
+        2024
+        В КОЛЛЕКЦИИ
+        17/250
+        HW TEST
+        SERIES
+        2/5
+        АРТИКУЛ
+        XXZ42
+        Редкость Интерес коллекционеров
+        ★☆☆☆☆ ★★☆☆☆
+        КУПЕ V8 5,4 л
+        550
+        л. с.
+        320
+        км/ч
+        4,1 с
+        0–100 км/ч
+        MR
+        задний привод
+        Тест двигателя.
+        MAINLINE БЕЛЫЙ
+    """.trimIndent()
+    private val rear = """
+        $banner
+        HW TEST SERIES 1 ИЗ 2
+        Hot Wheels 2024 / Собрано в серии — 1 из 5
+        ЗАГАДКА
+        Угадай
+        размер колеса.
+        МАША, ПРОВЕРЬ
+        Положи рядом линейку.
+        НАША СЕРИЯ
+        ✓ ’05 Ford GT 17/250 2/5
+        □ Toyota Supra 13/250 5/5
+        Два автомобиля.
+        Ответ
+        Колеса разного размера.
+        АВИТО / В УПАКОВКЕ
+        123 ₽
+    """.trimIndent()
+
+    @Test fun twoPageMainlineKeepsLabelAndExcludesPrice() {
+        val car = Scan.legacy(main, rear)
+        assertEquals(123, car.no)
+        assertEquals("Ford GT", car.name)
+        assertEquals("2005", car.year)
+        assertEquals("2024", car.release)
+        assertEquals("HW TEST SERIES", car.series)
+        assertEquals("2/5", car.position)
+        assertEquals("XXZ42", car.sku)
+        assertEquals("БЕЛЫЙ", car.color)
+        assertEquals("V8 5,4 л", car.engine)
+        assertEquals("550", car.power)
+        assertEquals("320", car.speed)
+        assertEquals("4,1", car.acceleration)
+        assertEquals(1, car.rarity)
+        assertEquals(2, car.interest)
+        assertEquals("Угадай размер колеса.", car.fact)
+        assertEquals(listOf("Ford GT", "Toyota Supra"), car.members)
+        assertTrue(car.task.contains("линейку"))
+        assertTrue(car.answer.contains("размера"))
+        assertFalse(car.toString().contains("АВИТО"))
+        assertFalse(car.toString().contains("₽"))
+    }
+
+    @Test fun doNotConfuseDifferentTimingTests() {
+        val car = Scan.legacy(main.replace("0–100", "0–97"), rear)
+        assertEquals("", car.acceleration)
+        assertTrue(car.bonus.contains("0–97 км/ч"))
+    }
+
+    @Test fun fivePackKeepsTheSeasonAndPositionSeparate() {
+        val face = """
+            $banner
+            RED BULL RACING RB19 2023
+            HOT WHEELS
+            2024
+            СЕЗОН F1
+            2023
+            В ПАЧКЕ
+            2/5
+            АРТИКУЛ
+            XYA22
+            5-PACK СИНИЙ
+        """.trimIndent()
+        val race = """
+            $banner
+            FORMULA 1 2023 5 ИЗ 5
+            Hot Wheels 2024 / Ливреи команд
+            МОНЦА • СКОРОСТЬ Набор собран целиком
+            ✓ Гонщик Первый Williams FW45 300,4 км/ч
+            ✓ Гонщик Второй Red Bull RB19 300,1 км/ч
+        """.trimIndent()
+        val car = Scan.legacy(face, race)
+        assertEquals("Red Bull Racing RB19", car.name)
+        assertEquals("FORMULA 1 2023", car.series)
+        assertEquals("2023", car.year)
+        assertEquals("2024", car.release)
+        assertEquals("5-Pack", car.kind)
+        assertEquals("2/5", car.position)
+        assertEquals("", car.number)
+        assertEquals("XYA22", car.sku)
+        assertEquals(listOf("Williams FW45", car.name), car.members)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refuseMixedSides() {
+        Scan.legacy(main, rear.replace("№ 123", "№ 124"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refuseUnrelatedPdf() {
+        Scan.legacy("OTHER FILE", "text")
+    }
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Family garage card lookup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/garage
+EnvironmentFile=/etc/garage.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/garage/.venv/bin/python -m uvicorn garage:app --host 127.0.0.1 --port 8765 --no-access-log --workers 1
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+LimitCORE=0
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
