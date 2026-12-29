@@ -324,3 +324,19 @@ object Scan {
         }
     }
 }
+
+fun readLinks(context: Context, bytes: ByteArray, cars: List<Car>): List<Car> {
+    PDFBoxResourceLoader.init(context.applicationContext)
+    return PDDocument.load(bytes).use { doc ->
+        val entry = doc.documentCatalog.names?.embeddedFiles?.getValue("catalog.json")
+        val attachment = requireNotNull(entry?.embeddedFileUnicode ?: entry?.embeddedFile) {
+            "В этом PDF нет вложения catalog.json"
+        }
+        val json = String(attachment.createInputStream().bounded(8 * 1024 * 1024))
+        val catalog = codec.decodeFromString<CatalogLinks>(json)
+        val links = doc.pages.flatMap { p ->
+            p.annotations.filterIsInstance<PDAnnotationLink>().mapNotNull { (it.action as? PDActionURI)?.uri }
+        }.toSet()
+        catalog.applyTo(cars, links)
+    }
+}

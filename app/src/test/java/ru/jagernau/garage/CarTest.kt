@@ -25,6 +25,16 @@ class CarTest {
         assertTrue("https://example.org/a".webAddress())
         assertFalse("https://mail@example.org".webAddress())
     }
+    @Test fun acceptOnlyMatchingUniqueCatalogLinks() {
+        val record = a.copy(id = "DemoSample1234", make = "ORANGE")
+        val target = "https://drive.google.com/file/d/DemoSample1234/view"
+        fun link(vararg rows: Car) = CatalogLinks(rows.toList()).applyTo(listOf(a), setOf(target)).single().url
+        assertEquals(target, link(record))
+        assertEquals("", link(record, record))
+        assertEquals("", link(record, record.copy(no = 1)))
+        assertEquals("", link(record.copy(model = "Other")))
+        assertEquals("", link(record.copy(id = "Unknown12345")))
+    }
     @Test fun roundTrip() {
         val input = listOf(a,b)
         assertEquals(input, codec.decodeFromString<List<Car>>(codec.encodeToString(input)))

@@ -174,6 +174,16 @@ class Garage(val app: Application) : AndroidViewModel(app) {
             if (errors.isEmpty()) "" else "\n\nПропущено\n" + errors.take(20).joinToString("\n")
     }
 
+    fun importLinks(uri: Uri) = work("Проверяем ссылки") {
+        val updated = io {
+            val bytes = requireNotNull(app.contentResolver.openInputStream(uri)).bounded(24 * 1024 * 1024)
+            readLinks(app, bytes, cars)
+        }
+        val count = updated.zip(cars).count { (a,b) -> a.url != b.url }
+        if (count > 0) commit(updated)
+        message = "Добавлено ссылок — $count. Заполненные поля и неоднозначные совпадения пропущены."
+    }
+
     fun backup(uri: Uri) = work("Готовим резервную копию") {
         io {
             ZipOutputStream(requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).buffered()).use { z ->

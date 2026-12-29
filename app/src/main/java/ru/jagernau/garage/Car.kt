@@ -93,3 +93,20 @@ fun Car.fillEmpty(other: Car) = copy(
     members = members.ifEmpty { other.members.take(60) },
     sources = (sources + other.sources.filter { it.url.webAddress() }).distinctBy { it.url }.take(12)
 )
+
+@Serializable
+data class CatalogLinks(val records: List<Car>) {
+    /** Treat attachments as data only. Require a matching PDF annotation for each Drive ID. */
+    fun applyTo(cars: List<Car>, targets: Set<String>): List<Car> {
+        val byNumber = records.groupBy { it.no }
+        val byId = records.groupBy { it.id }
+        return cars.map { car ->
+            val record = byNumber[car.no]?.singleOrNull() ?: return@map car
+            if (car.url.isNotBlank() || !record.id.matches(Regex("[a-zA-Z0-9_-]{10,120}")) ||
+                byId[record.id]?.size != 1 || record.name.identity() != car.name.identity()) return@map car
+            val link = "https://drive.google.com/file/d/${record.id}/view"
+            if (link !in targets || cars.any { it.url.substringBefore('?') == link }) car
+            else car.copy(url = link)
+        }
+    }
+}

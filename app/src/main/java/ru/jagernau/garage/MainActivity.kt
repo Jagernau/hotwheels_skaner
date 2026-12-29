@@ -145,6 +145,7 @@ private fun Home(g: Garage) {
     var query by rememberSaveable { mutableStateOf("") }
     var series by rememberSaveable { mutableStateOf(false) }
     val pdfs = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) g.importCards(it) }
+    val links = rememberLauncherForActivityResult(OpenDocument()) { it?.let(g::importLinks) }
     val zip = rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let(g::backup) }
     val restore = rememberLauncherForActivityResult(OpenDocument()) { it?.let(g::restore) }
     val results = g.cars.filter { c ->
@@ -165,6 +166,8 @@ private fun Home(g: Garage) {
                         fun close(block: () -> Unit) { menu = false; block() }
                         DropdownMenuItem(text = { Text("Импорт карточек PDF") },
                             onClick = { close { pdfs.launch(arrayOf("application/pdf")) } })
+                        DropdownMenuItem(text = { Text("Ссылки из каталога PDF") }, enabled = g.cars.isNotEmpty(),
+                            onClick = { close { links.launch(arrayOf("application/pdf")) } })
                         DropdownMenuItem(text = { Text("Сохранить архив ZIP") }, enabled = g.cars.isNotEmpty(),
                             onClick = { close { zip.launch("Garage-backup.zip") } })
                         DropdownMenuItem(text = { Text("Восстановить из ZIP") },
